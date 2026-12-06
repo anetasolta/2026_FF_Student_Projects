@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Movie Rabbit Hole Map</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="search-box">
+        <input
+          id="searchInput"
+          type="search"
+          placeholder="Search a movie title..."
+          autocomplete="off"
+        />
+        <div id="searchResults" class="search-results hidden"></div>
+      </div>
+
+      <div class="filter-row">
+        <label for="genreSelect">Genre:</label>
+        <select id="genreSelect">
+          <option value="ALL">All genres</option>
+        </select>
+      </div>
+
+      <p class="helper-text">
+        Type a movie title to pop out similar movies around it. Click any movie
+        title on the map to make it the bold center and go deeper.
+      </p>
+
+      <div class="mode-box">
+        <span>Click behavior:</span>
+        <button id="modeBtn" type="button">Focus Only</button>
+      </div>
+
+      <div class="legend">
+        <span><i class="dot unseen"></i>Unseen</span>
+        <span><i class="dot seen"></i>Seen</span>
+        <span><i class="dot want"></i>Want to See</span>
+      </div>
+
+      <hr class="divider" />
+
+      <section id="detailsPanel" class="details-panel hidden">
+        <h1 id="movieTitle" class="movie-title"></h1>
+        <p id="movieMeta" class="movie-meta"></p>
+        <p id="movieVibe" class="movie-vibe"></p>
+        <p id="movieOverview" class="movie-overview"></p>
+
+        <div class="actions-row">
+          <button id="seenBtn" type="button" data-status="seen">Seen</button>
+          <button id="wantBtn" type="button" data-status="want_to_see">Want to See</button>
+          <button id="unseenBtn" type="button" data-status="">Unseen</button>
+        </div>
+      </section>
+
+      <section class="trail-section">
+        <div class="trail-heading">RABBIT HOLE TRAIL</div>
+        <ol id="trailList" class="trail-list"></ol>
+        <button id="resetBtn" type="button" class="reset-btn">Reset Map</button>
+      </section>
+    </aside>
+
+    <main class="canvas-stage">
+      <canvas id="mapCanvas"></canvas>
+      <div id="emptyCanvasHint" class="empty-canvas-hint">
+        Search a movie on the left to start your map.
+      </div>
+
+      <div class="zoom-controls" aria-label="Zoom controls">
+        <button id="zoomInBtn" type="button" title="Zoom in">+</button>
+        <button id="zoomResetBtn" type="button" title="Reset zoom">1x</button>
+        <button id="zoomOutBtn" type="button" title="Zoom out">&minus;</button>
+      </div>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

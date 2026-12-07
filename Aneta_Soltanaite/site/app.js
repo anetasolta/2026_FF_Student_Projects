@@ -85,8 +85,8 @@ function normalizeStatus(raw) {
 
 function getStatusColor(movieId) {
   const st = normalizeStatus(statuses[String(movieId)]);
-  if (st === "seen") return "#ec4899";
-  if (st === "want_to_see") return "#2563eb";
+  if (st === "seen") return "#e557c4";
+  if (st === "want_to_see") return "#f28531";
   return "#141414";
 }
 
@@ -637,7 +637,7 @@ function drawMap() {
   if (!width || !height) return;
 
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = "#fff7fe";
   ctx.fillRect(0, 0, width, height);
 
   if (!centerMovie && !simNodes.length) return;
@@ -839,14 +839,11 @@ async function init() {
 }
 
 init();
-/* ===== Movie Map fixes: keep this at the very bottom of app.js =====
-   These functions intentionally replace the earlier ones with the same name. */
 
 var lastBaseId = null;
-var backLinks = new Map();   // movie id -> movies you reached it from
-var lastSpots = new Map();   // where each title was on the previous map
+var backLinks = new Map();
+var lastSpots = new Map();
 
-// Stable neighbors: no randomness, no "already shown" penalty.
 function pickDiscoveryNeighbors(base, count = 45) {
   if (!base) return [];
   if (lastBaseId !== null && lastBaseId !== base.id) {
@@ -861,7 +858,6 @@ function pickDiscoveryNeighbors(base, count = 45) {
     .map((m) => ({ movie: m, sim: normalizedSimilarity(base, m) }))
     .sort((a, b) => b.sim - a.sim || (b.movie.rating || 0) - (a.movie.rating || 0));
 
-  // The movies you came from always stay, close to the center.
   const pinned = [...(backLinks.get(base.id) || [])]
     .map((id) => movieById.get(id))
     .filter(Boolean)
@@ -871,7 +867,6 @@ function pickDiscoveryNeighbors(base, count = 45) {
   return [...pinned, ...ranked.filter((r) => !pinnedIds.has(r.movie.id))].slice(0, count);
 }
 
-// Same movie, same layout. Better matches sit closer to the center.
 function computeOpenCanvasTargets(items, width, height) {
   return items.map((item, i) => {
     const angle = i * 2.39996 + (centerMovie ? Number(centerMovie.id) % 7 : 0);
@@ -885,7 +880,6 @@ function computeOpenCanvasTargets(items, width, height) {
   });
 }
 
-// Gentle movement: titles slide from where they were, or drift in a little.
 function startGlideLoop() {
   if (animFrameId) cancelAnimationFrame(animFrameId);
   for (const n of simNodes) {
@@ -919,15 +913,12 @@ function startGlideLoop() {
   animFrameId = requestAnimationFrame(tick);
 }
 
-// Hand cursor over clickable titles.
 document.getElementById("mapCanvas").addEventListener("mousemove", (e) => {
   const over = hitTargets.some((t) => !t.isCenter &&
     e.offsetX >= t.x && e.offsetX <= t.x + t.w && e.offsetY >= t.y && e.offsetY <= t.y + t.h);
   e.target.style.cursor = over ? "pointer" : "default";
 });
-/* ===== Speed + layout fix: paste BELOW the previous block ===== */
 
-// Work out each movie's mood and keywords once, then reuse them.
 const rememberFor = (fn) => {
   const cache = new Map();
   return (movie) => {
@@ -938,13 +929,11 @@ const rememberFor = (fn) => {
 getMoodProfile = rememberFor(getMoodProfile);
 extractKeywords = rememberFor(extractKeywords);
 
-// Irregular but repeatable: the same input always gives the same "random" number.
 function seeded(n) {
   const x = Math.sin(n * 12.9898) * 43758.5453;
   return x - Math.floor(x);
 }
 
-// Distance follows the real similarity score, not the position in the list.
 function computeOpenCanvasTargets(items, width, height) {
   const sims = items.map((i) => i.sim);
   const max = Math.max(...sims);

@@ -20,8 +20,8 @@ body {
 }
 
 .sidebar {
-  background: #fafafa;
-  border-right: 1px solid #e5e5e5;
+  background: #efdae9;
+  border-right: 1px solid #dc9ac9;
   padding: 18px 18px 24px;
   overflow-y: auto;
   display: flex;
@@ -176,11 +176,11 @@ body {
 }
 
 .dot.seen {
-  background: #ec4899;
+  background: #e557c4;
 }
 
 .dot.want {
-  background: #2563eb;
+  background: #f28531;
 }
 
 .divider {

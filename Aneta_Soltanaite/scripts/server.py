@@ -3,7 +3,7 @@ import json
 import pandas as pd
 from flask import Flask, jsonify, request, send_from_directory
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 SITE_DIR = BASE_DIR / "site"
 

@@ -372,3 +372,6 @@ body {
 .hidden {
   display: none !important;
 }
+.zoom-controls { display: none; }
+#mapCanvas { cursor: default; }
+.trail-list { list-style: none; padding-left: 0; }

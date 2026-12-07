@@ -4,7 +4,6 @@ const ctx = canvas.getContext("2d");
 const searchInput = document.getElementById("searchInput");
 const searchResults = document.getElementById("searchResults");
 const genreSelect = document.getElementById("genreSelect");
-const modeBtn = document.getElementById("modeBtn");
 const emptyCanvasHint = document.getElementById("emptyCanvasHint");
 
 const detailsPanel = document.getElementById("detailsPanel");
@@ -17,10 +16,6 @@ const statusButtons = document.querySelectorAll(".actions-row button");
 const trailListEl = document.getElementById("trailList");
 const resetBtn = document.getElementById("resetBtn");
 
-const zoomInBtn = document.getElementById("zoomInBtn");
-const zoomResetBtn = document.getElementById("zoomResetBtn");
-const zoomOutBtn = document.getElementById("zoomOutBtn");
-
 let movies = [];
 let movieById = new Map();
 let statuses = {};
@@ -29,22 +24,58 @@ let genreBrowseMode = false;
 
 let centerMovie = null;
 let trail = [];
-let clickMode = "focus"; // "focus" | "trail"
 
 let shownIds = new Set();
-let currentRingNodes = [];
+let simNodes = [];
 
-let zoom = 1;
-let panX = 0;
-let panY = 0;
-let isDragging = false;
-let dragStartX = 0;
-let dragStartY = 0;
-let dragMoved = false;
-
-let popProgress = 1;
 let animFrameId = null;
+let lastFrameTime = 0;
 let hitTargets = [];
+
+const STOP_WORDS = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "into", "after",
+  "when", "where", "who", "whom", "their", "there", "they", "them", "have",
+  "has", "had", "was", "were", "are", "is", "be", "been", "being", "a", "an",
+  "of", "to", "in", "on", "at", "by", "as", "it", "its", "his", "her", "out",
+  "up", "down", "over", "under", "about", "one", "two", "three", "new", "man",
+  "woman", "life", "world", "story", "young", "find", "finds", "must", "will"
+]);
+
+const MOOD_LEXICON = {
+  dark_thriller: [
+    "dark", "obsessive", "obsession", "manipulative", "deception", "lies", "secret",
+    "secrets", "investigation", "detective", "murder", "killer", "crime", "criminal",
+    "night", "media", "press", "journalist", "reporter", "missing", "wife", "husband",
+    "marriage", "twisted", "paranoia", "suspense", "psychological", "revenge", "guilt",
+    "trap", "danger", "stalk", "chase", "noir", "bleak", "gritty", "zodiac", "gone"
+  ],
+  emotional_drama: [
+    "family", "grief", "loss", "love", "relationship", "mother", "father",
+    "son", "daughter", "brother", "sister", "memory", "memories", "past", "hope",
+    "healing", "alone", "loneliness", "identity", "dream", "dreams", "struggle",
+    "heart", "soul", "human", "truth", "forgive", "forgiveness", "home", "broken"
+  ],
+  sci_fi_mindbend: [
+    "space", "planet", "earth", "future", "time", "reality", "alien", "aliens",
+    "ai", "artificial", "experiment", "simulation", "dimension", "voyage", "mission",
+    "colony", "machine", "machines", "quantum", "cosmic", "stars", "orbit", "survival"
+  ],
+  adventure_action: [
+    "war", "battle", "fight", "soldier", "army", "mission", "escape", "quest",
+    "kingdom", "ancient", "weapon", "hero", "heist", "gang", "outlaw", "survival",
+    "action", "explosive", "vengeance", "merciless", "rogue", "strike"
+  ],
+  light_fun: [
+    "funny", "comedy", "hilarious", "wedding", "party", "friends", "friendship",
+    "college", "road", "trip", "quirky", "charming", "romance", "romantic",
+    "misadventure", "awkward", "laugh", "laughs", "summer", "crazy"
+  ],
+  horror_supernatural: [
+    "haunted", "ghost", "ghosts", "demon", "evil", "curse", "cursed", "blood",
+    "terror", "nightmare", "monster", "monsters", "witch", "possession", "shadow",
+    "shadows", "scream", "creepy", "supernatural", "spirit", "spirits", "get out"
+  ]
+};
 
 function normalizeStatus(raw) {
   if (raw === "seen" || raw === "watched") return "seen";
@@ -62,8 +93,7 @@ function getStatusColor(movieId) {
 function matchesGenre(movie, genre) {
   if (!genre || genre === "ALL") return true;
   if (movie.genre === genre) return true;
-  if (Array.isArray(movie.genres) && movie.genres.includes(genre)) return true;
-  return false;
+  return Array.isArray(movie.genres) && movie.genres.includes(genre);
 }
 
 function populateGenres(list) {
@@ -76,17 +106,91 @@ function populateGenres(list) {
       }
     }
   }
-  const sorted = [...set].sort();
   genreSelect.innerHTML = `<option value="ALL">All genres</option>`;
-  for (const g of sorted) {
+  [...set].sort().forEach((g) => {
     const opt = document.createElement("option");
     opt.value = g;
     opt.textContent = g;
     genreSelect.appendChild(opt);
-  }
+  });
 }
 
-// Returns a normalized similarity value in [0, 1] (1 = very similar, 0 = very different)
+function extractKeywords(movie) {
+  const text = `${movie.title || ""} ${movie.overview || ""}`.toLowerCase();
+  const words = text.match(/[a-z]{4,}/g) || [];
+  const kw = new Set();
+  for (const w of words) {
+    if (!STOP_WORDS.has(w)) kw.add(w);
+  }
+  return kw;
+}
+
+function getMoodProfile(movie) {
+  const genres = new Set(
+    (movie.genres && movie.genres.length ? movie.genres : [movie.genre].filter(Boolean)).map((g) =>
+      String(g).toLowerCase()
+    )
+  );
+  const text = ` ${`${movie.title || ""} ${movie.overview || ""}`.toLowerCase().replace(/[^a-z]+/g, " ")} `;
+
+  const scores = {
+    dark_thriller: 0,
+    emotional_drama: 0,
+    sci_fi_mindbend: 0,
+    adventure_action: 0,
+    light_fun: 0,
+    horror_supernatural: 0,
+  };
+
+  if (genres.has("thriller") || genres.has("crime") || genres.has("mystery")) {
+    scores.dark_thriller += 1.5;
+  }
+  if (genres.has("drama")) {
+    scores.emotional_drama += 1.0;
+    scores.dark_thriller += 0.4;
+  }
+  if (genres.has("science fiction") || genres.has("fantasy")) {
+    scores.sci_fi_mindbend += 1.3;
+  }
+  if (genres.has("action") || genres.has("adventure") || genres.has("war")) {
+    scores.adventure_action += 1.3;
+  }
+  if (genres.has("comedy") || genres.has("romance") || genres.has("family")) {
+    scores.light_fun += 1.25;
+  }
+  if (genres.has("horror")) {
+    scores.horror_supernatural += 1.4;
+    scores.dark_thriller += 0.45;
+  }
+
+  for (const [bucket, words] of Object.entries(MOOD_LEXICON)) {
+    for (const term of words) {
+      if (text.includes(` ${term} `)) {
+        scores[bucket] += 0.35;
+      }
+    }
+  }
+
+  return scores;
+}
+
+function moodSimilarity(a, b) {
+  const pA = getMoodProfile(a);
+  const pB = getMoodProfile(b);
+  const keys = Object.keys(pA);
+
+  let dot = 0;
+  let magA = 0;
+  let magB = 0;
+  for (const k of keys) {
+    dot += pA[k] * pB[k];
+    magA += pA[k] * pA[k];
+    magB += pB[k] * pB[k];
+  }
+  if (magA === 0 || magB === 0) return 0;
+  return Math.max(0, Math.min(1, dot / (Math.sqrt(magA) * Math.sqrt(magB))));
+}
+
 function normalizedSimilarity(base, candidate) {
   if (!base || !candidate || base.id === candidate.id) return 0;
 
@@ -100,62 +204,60 @@ function normalizedSimilarity(base, candidate) {
   const jaccard = sharedGenres / unionGenres;
 
   const samePrimary = base.genre && candidate.genre && base.genre === candidate.genre ? 1 : 0;
-  const rtDiff = Math.abs((Number(base.runtime) || 100) - (Number(candidate.runtime) || 100));
-  const rtSimilarity = Math.max(0, 1 - rtDiff / 90);
 
-  const ratingDiff = Math.abs((Number(base.rating) || 7) - (Number(candidate.rating) || 7));
-  const ratingSimilarity = Math.max(0, 1 - ratingDiff / 3.5);
+  const kwA = extractKeywords(base);
+  const kwB = extractKeywords(candidate);
+  let sharedKw = 0;
+  for (const k of kwA) {
+    if (kwB.has(k)) sharedKw += 1;
+  }
+  const kwSim = Math.min(1, sharedKw / 2.5);
+
+  const vibeSim = moodSimilarity(base, candidate);
+
+  const rtDiff = Math.abs((Number(base.runtime) || 105) - (Number(candidate.runtime) || 105));
+  const rtSimilarity = Math.max(0, 1 - rtDiff / 90);
 
   const yearDiff =
     base.year && candidate.year
-      ? Math.min(40, Math.abs(Number(base.year) - Number(candidate.year)))
-      : 15;
-  const yearSimilarity = 1 - yearDiff / 40;
+      ? Math.min(28, Math.abs(Number(base.year) - Number(candidate.year)))
+      : 12;
+  const yearSimilarity = 1 - yearDiff / 28;
 
   const weighted =
-    jaccard * 3.0 +
-    samePrimary * 1.4 +
-    rtSimilarity * 1.1 +
-    ratingSimilarity * 0.8 +
+    vibeSim * 3.4 +
+    jaccard * 2.1 +
+    samePrimary * 0.9 +
+    kwSim * 1.4 +
+    rtSimilarity * 0.6 +
     yearSimilarity * 0.6;
 
-  // Max possible weighted score is 6.9
-  return Math.max(0, Math.min(1, weighted / 6.9));
+  return Math.max(0, Math.min(1, weighted / 9.0));
 }
 
-// Converts similarity [0..1] into radial distance from center:
-// High similarity -> closer to center (minRadius)
-// Low similarity -> farther from center (maxRadius)
-function distanceFromSimilarity(sim, minRadius = 95, maxRadius = 310) {
-  const clamped = Math.max(0, Math.min(1, sim));
-  // Non-linear curve gives clear separation between closest and most distant matches
-  const dissimilarity = Math.pow(1 - clamped, 1.15);
-  return minRadius + dissimilarity * (maxRadius - minRadius);
-}
-
-// Pick 18 similar movies, prioritizing unseen/unshown movies for discovery
-function pickDiscoveryNeighbors(base, count = 18) {
+function pickDiscoveryNeighbors(base, count = 65) {
   if (!base) return [];
 
   const genrePool = movies.filter((m) => m.id !== base.id && matchesGenre(m, selectedGenre));
   const fullPool = genrePool.length >= count ? genrePool : movies.filter((m) => m.id !== base.id);
 
-  const unseen = fullPool.filter((m) => !shownIds.has(m.id));
-  const alreadyShown = fullPool.filter((m) => shownIds.has(m.id));
+  const withSim = fullPool.map((m) => ({
+    movie: m,
+    sim: normalizedSimilarity(base, m),
+  }));
 
-  const scoreList = (list, bonus = 0) =>
-    list.map((m) => {
-      const sim = normalizedSimilarity(base, m);
-      return {
-        movie: m,
-        sim,
-        rankScore: sim + bonus + Math.random() * 0.06,
-      };
-    });
+  const unseen = withSim.filter((item) => !shownIds.has(item.movie.id));
+  const alreadyShown = withSim.filter((item) => shownIds.has(item.movie.id));
+
+  const rankItems = (list, bonus) =>
+    list.map((item) => ({
+      ...item,
+      rankScore: item.sim + bonus + Math.random() * 0.08,
+    }));
 
   const ranked = [
-    ...scoreList(unseen, 0.35),
-    ...scoreList(alreadyShown, -0.3),
+    ...rankItems(unseen, 0.3),
+    ...rankItems(alreadyShown, -0.35),
   ].sort((a, b) => b.rankScore - a.rankScore);
 
   const picked = ranked.slice(0, count);
@@ -173,97 +275,256 @@ function formatVibe(movie) {
   return lead ? `${lead} · ${pace}` : pace;
 }
 
-function triggerPopOut() {
+function computeOpenCanvasTargets(items, width, height) {
+  if (!items.length) return [];
+
+  const maxX = Math.max(420, width * 0.48);
+  const maxY = Math.max(300, height * 0.46);
+
+  const sorted = [...items].sort((a, b) => b.sim - a.sim);
+  const maxSim = sorted[0]?.sim || 1;
+  const minSim = sorted[sorted.length - 1]?.sim || 0;
+  const simSpan = Math.max(0.05, maxSim - minSim);
+
+  const clusterCount = Math.min(10, Math.max(7, Math.floor(items.length / 7)));
+  const clusters = [];
+
+  for (let c = 0; c < clusterCount; c++) {
+    const pickIdx = Math.min(
+      sorted.length - 1,
+      Math.floor((c / clusterCount) * sorted.length)
+    );
+    const seed = sorted[pickIdx];
+    const relSim = (seed.sim - minSim) / simSpan;
+    const distNorm = 1 - Math.max(0, Math.min(1, relSim));
+    const angle = -Math.PI * 0.9 + c * ((Math.PI * 1.95) / clusterCount) + (Math.random() - 0.5) * 0.4;
+    const radScale = 0.25 + distNorm * 0.74;
+
+    clusters.push({
+      movie: seed.movie,
+      x: Math.cos(angle) * maxX * radScale,
+      y: Math.sin(angle) * maxY * radScale,
+    });
+  }
+
+  return items.map((item, idx) => {
+    let bestCluster = clusters[0];
+    let bestPairSim = -1;
+    for (const cl of clusters) {
+      const pSim = normalizedSimilarity(item.movie, cl.movie);
+      if (pSim > bestPairSim) {
+        bestPairSim = pSim;
+        bestCluster = cl;
+      }
+    }
+
+    const relSim = (item.sim - minSim) / simSpan;
+    const clampedRel = Math.max(0, Math.min(1, relSim));
+    const simDist = 0.22 + Math.pow(1 - clampedRel, 0.95) * 0.77;
+
+    const sectorAngle = (idx / Math.max(1, items.length)) * Math.PI * 2;
+    const angle = sectorAngle + (Math.random() - 0.5) * 0.75;
+
+    const rawCos = Math.cos(angle);
+    const rawSin = Math.sin(angle);
+    const boxScale = 1 / Math.max(Math.abs(rawCos) * 0.85 + Math.abs(rawSin) * 0.15, Math.abs(rawSin) * 0.85 + Math.abs(rawCos) * 0.15, 0.65);
+
+    const broadX = rawCos * boxScale * maxX * simDist;
+    const broadY = rawSin * boxScale * maxY * simDist;
+
+    const pull = Math.min(0.45, Math.max(0.08, bestPairSim * 0.55));
+    const spread = 60 + (1 - Math.min(1, bestPairSim)) * 175;
+    const cAngle = Math.random() * Math.PI * 2;
+    const clusterX = bestCluster.x + Math.cos(cAngle) * spread * 1.15;
+    const clusterY = bestCluster.y + Math.sin(cAngle) * spread * 0.95;
+
+    const tx = broadX * (1 - pull) + clusterX * pull;
+    const ty = broadY * (1 - pull) + clusterY * pull;
+
+    return {
+      movie: item.movie,
+      simToCenter: item.sim,
+      tx: Math.max(-maxX, Math.min(maxX, tx)),
+      ty: Math.max(-maxY, Math.min(maxY, ty)),
+    };
+  });
+}
+
+function resolveOverlaps(nodes, width, height, centerW, centerH) {
+  const padX = 16;
+  const padY = 10;
+  const boundX = Math.max(140, width * 0.5 - 14);
+  const boundY = Math.max(110, height * 0.5 - 14);
+
+  for (let pass = 0; pass < 55; pass++) {
+    let anyOverlap = false;
+
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+
+      if (centerMovie) {
+        const reqCX = (a.w + centerW) * 0.5 + 30;
+        const reqCY = (a.h + centerH) * 0.5 + 18;
+        const ovX = reqCX - Math.abs(a.x);
+        const ovY = reqCY - Math.abs(a.y);
+
+        if (ovX > 0 && ovY > 0) {
+          anyOverlap = true;
+          if (ovX < ovY) {
+            a.x += (a.x >= 0 ? 1 : -1) * (ovX + 1.2);
+          } else {
+            a.y += (a.y >= 0 ? 1 : -1) * (ovY + 1.2);
+          }
+        }
+      }
+
+      for (let j = i + 1; j < nodes.length; j++) {
+        const b = nodes[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const reqX = (a.w + b.w) * 0.5 + padX;
+        const reqY = (a.h + b.h) * 0.5 + padY;
+
+        const ovX = reqX - Math.abs(dx);
+        const ovY = reqY - Math.abs(dy);
+
+        if (ovX > 0 && ovY > 0) {
+          anyOverlap = true;
+          if (ovX < ovY) {
+            const dir = dx >= 0 ? 1 : -1;
+            const shift = ovX * 0.54 + 0.8;
+            a.x -= dir * shift;
+            b.x += dir * shift;
+          } else {
+            const dir = dy >= 0 ? 1 : -1;
+            const shift = ovY * 0.54 + 0.8;
+            a.y -= dir * shift;
+            b.y += dir * shift;
+          }
+        }
+      }
+
+      const maxX = Math.max(60, boundX - a.w * 0.5);
+      const maxY = Math.max(50, boundY - a.h * 0.5);
+      if (a.x < -maxX) a.x = -maxX;
+      else if (a.x > maxX) a.x = maxX;
+      if (a.y < -maxY) a.y = -maxY;
+      else if (a.y > maxY) a.y = maxY;
+    }
+
+    if (!anyOverlap) break;
+  }
+}
+
+function rebuildSimulation(movie) {
+  const width = canvas.clientWidth || 1100;
+  const height = canvas.clientHeight || 760;
+
+  let candidates = [];
+  if (genreBrowseMode && selectedGenre !== "ALL") {
+    candidates = movies
+      .filter((m) => (!movie || m.id !== movie.id) && matchesGenre(m, selectedGenre))
+      .slice(0, 65)
+      .map((m) => ({
+        movie: m,
+        sim: movie ? normalizedSimilarity(movie, m) : 0.5,
+      }));
+  } else {
+    candidates = pickDiscoveryNeighbors(movie, 65);
+  }
+
+  const rawTargets = computeOpenCanvasTargets(candidates, width, height);
+  ctx.font = `500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+
+  const centerLabel = movie
+    ? movie.title.length > 36
+      ? `${movie.title.slice(0, 35)}…`
+      : movie.title
+    : "";
+  ctx.font = `700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  const centerW = movie ? Math.max(80, ctx.measureText(centerLabel).width) : 0;
+  const centerH = movie ? 24 : 0;
+
+  ctx.font = `500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+
+  const settledTargets = rawTargets.map((t) => {
+    const label = t.movie.title.length > 28 ? `${t.movie.title.slice(0, 27)}…` : t.movie.title;
+    const w = Math.max(46, ctx.measureText(label).width);
+    const h = 17;
+    return {
+      movie: t.movie,
+      label,
+      simToCenter: t.simToCenter,
+      x: t.tx,
+      y: t.ty,
+      w,
+      h,
+    };
+  });
+
+  resolveOverlaps(settledTargets, width, height, centerW, centerH);
+
+  simNodes = settledTargets.map((item, idx) => {
+    const angle = (idx / Math.max(1, settledTargets.length)) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+    const startRadius = 110 + Math.random() * 240;
+    return {
+      movie: item.movie,
+      label: item.label,
+      simToCenter: item.simToCenter,
+      targetX: item.x,
+      targetY: item.y,
+      x: Math.cos(angle) * startRadius * 1.4,
+      y: Math.sin(angle) * startRadius * 0.98,
+      w: item.w,
+      h: item.h,
+    };
+  });
+
+  startGlideLoop();
+}
+
+function startGlideLoop() {
   if (animFrameId) {
     cancelAnimationFrame(animFrameId);
     animFrameId = null;
   }
-  popProgress = 0;
-  const start = performance.now();
-  const duration = 260;
+  lastFrameTime = performance.now();
 
-  function step(now) {
-    const t = Math.min(1, (now - start) / duration);
-    popProgress = 1 - Math.pow(1 - t, 2.4);
+  function tick(now) {
+    const dt = Math.min(0.032, Math.max(0.004, (now - lastFrameTime) / 1000));
+    lastFrameTime = now;
+
+    const blend = 1 - Math.exp(-6.2 * dt);
+    let anyMoving = false;
+
+    for (const n of simNodes) {
+      const dx = n.targetX - n.x;
+      const dy = n.targetY - n.y;
+      if (Math.hypot(dx, dy) > 0.5) {
+        n.x += dx * blend;
+        n.y += dy * blend;
+        anyMoving = true;
+      } else {
+        n.x = n.targetX;
+        n.y = n.targetY;
+      }
+    }
+
     drawMap();
-    if (t < 1) {
-      animFrameId = requestAnimationFrame(step);
+
+    if (anyMoving) {
+      animFrameId = requestAnimationFrame(tick);
     } else {
       animFrameId = null;
     }
   }
 
-  animFrameId = requestAnimationFrame(step);
+  animFrameId = requestAnimationFrame(tick);
 }
 
-// Builds nodes either for ALL movies in the chosen genre or 18 similar neighbors around centerMovie
-// where distance from center reflects similarity (closer = more similar, farther = less similar)
-function buildRingNodes(movie) {
-  if (genreBrowseMode && selectedGenre !== "ALL") {
-    const allInGenre = movies.filter(
-      (m) => (!movie || m.id !== movie.id) && matchesGenre(m, selectedGenre)
-    );
-    const total = allInGenre.length;
-    const perRing = 14;
-
-    return allInGenre.map((m, idx) => {
-      const ringIdx = Math.floor(idx / perRing);
-      const posInRing = idx % perRing;
-      const itemsInThisRing = Math.min(perRing, total - ringIdx * perRing);
-      const sim = movie ? normalizedSimilarity(movie, m) : 0.5;
-      const baseRingRadius = 115 + ringIdx * 72;
-      const simOffset = (0.5 - sim) * 32;
-      const radius = Math.max(85, baseRingRadius + simOffset);
-
-      const angle =
-        -Math.PI / 2 +
-        ringIdx * 0.28 +
-        (posInRing / Math.max(1, itemsInThisRing)) * Math.PI * 2;
-      const label = m.title.length > 26 ? `${m.title.slice(0, 25)}…` : m.title;
-
-      return {
-        movie: m,
-        label,
-        angle,
-        radius,
-        x: 0,
-        y: 0,
-        w: 60,
-        h: 18,
-      };
-    });
-  }
-
-  const neighbors = pickDiscoveryNeighbors(movie, 18);
-  const total = neighbors.length;
-
-  // Sort by similarity descending so angular spacing is even while radius reflects similarity
-  const bySim = [...neighbors].sort((a, b) => b.sim - a.sim);
-
-  return bySim.map((item, idx) => {
-    const radius = distanceFromSimilarity(item.sim, 95, 310);
-    // Golden-angle spiral spread prevents angular clumping while preserving radial distance
-    const angle = -Math.PI / 2 + idx * 2.3999632;
-    const label =
-      item.movie.title.length > 26
-        ? `${item.movie.title.slice(0, 25)}…`
-        : item.movie.title;
-
-    return {
-      movie: item.movie,
-      label,
-      angle,
-      radius,
-      x: 0,
-      y: 0,
-      w: 60,
-      h: 18,
-    };
-  });
-}
-
-function selectMovie(movie, { pushTrail = true, resetView = false, resetDiscovery = false } = {}) {
+function selectMovie(movie, { pushTrail = true, resetDiscovery = false } = {}) {
   if (!movie) return;
+
   if (resetDiscovery) {
     shownIds = new Set([movie.id]);
   } else {
@@ -273,34 +534,20 @@ function selectMovie(movie, { pushTrail = true, resetView = false, resetDiscover
   centerMovie = movie;
 
   if (pushTrail) {
-    if (clickMode === "focus") {
-      const existingIdx = trail.indexOf(movie.id);
-      if (existingIdx !== -1) {
-        trail.splice(existingIdx, 1);
-      }
-      trail.push(movie.id);
-      if (trail.length > 10) {
-        trail = trail.slice(trail.length - 10);
-      }
-    } else {
-      const lastId = trail[trail.length - 1];
-      if (lastId !== movie.id) {
-        trail.push(movie.id);
-      }
+    const existingIdx = trail.indexOf(movie.id);
+    if (existingIdx !== -1) {
+      trail.splice(existingIdx, 1);
+    }
+    trail.push(movie.id);
+    if (trail.length > 10) {
+      trail = trail.slice(trail.length - 10);
     }
   } else if (!trail.includes(movie.id)) {
     trail.push(movie.id);
   }
 
-  if (resetView) {
-    zoom = 1;
-    panX = 0;
-    panY = 0;
-  }
-
-  currentRingNodes = buildRingNodes(movie);
+  rebuildSimulation(movie);
   renderSidebar();
-  triggerPopOut();
 }
 
 function resetMap() {
@@ -310,19 +557,24 @@ function resetMap() {
   }
   centerMovie = null;
   trail = [];
-  currentRingNodes = [];
+  simNodes = [];
   shownIds = new Set();
   selectedGenre = "ALL";
   genreBrowseMode = false;
   genreSelect.value = "ALL";
   searchInput.value = "";
   searchResults.classList.add("hidden");
-  zoom = 1;
-  panX = 0;
-  panY = 0;
   hitTargets = [];
   renderSidebar();
   drawMap();
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }
 
 function renderSidebar() {
@@ -364,18 +616,10 @@ function renderSidebar() {
       li.classList.add("current");
     }
     li.addEventListener("click", () => {
-      selectMovie(m, { pushTrail: false, resetView: false });
+      selectMovie(m, { pushTrail: false });
     });
     trailListEl.appendChild(li);
   });
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 function resizeCanvas() {
@@ -387,62 +631,6 @@ function resizeCanvas() {
   drawMap();
 }
 
-// Gentle overlap separation that preserves each node's radial distance from the center
-function resolveOverlapsRadial(nodes, centerBox, cx, cy, iterations = 36) {
-  const padX = 12;
-  const padY = 8;
-
-  for (let iter = 0; iter < iterations; iter++) {
-    let moved = false;
-
-    for (let i = 0; i < nodes.length; i++) {
-      const a = nodes[i];
-
-      if (centerBox) {
-        const dxC = a.x - centerBox.x;
-        const dyC = a.y - centerBox.y;
-        const overlapXC = (a.w + centerBox.w) * 0.5 + padX - Math.abs(dxC);
-        const overlapYC = (a.h + centerBox.h) * 0.5 + padY - Math.abs(dyC);
-        if (overlapXC > 0 && overlapYC > 0) {
-          const dist = Math.hypot(dxC, dyC) || 1;
-          const push = Math.min(overlapXC, overlapYC) * 0.65;
-          a.x += (dxC / dist) * push;
-          a.y += (dyC / dist) * push;
-          moved = true;
-        }
-      }
-
-      for (let j = i + 1; j < nodes.length; j++) {
-        const b = nodes[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const overlapX = (a.w + b.w) * 0.5 + padX - Math.abs(dx);
-        const overlapY = (a.h + b.h) * 0.5 + padY - Math.abs(dy);
-
-        if (overlapX > 0 && overlapY > 0) {
-          // Nudge mostly tangentially / perpendicular to the radius so distance to center stays faithful
-          const rxA = a.x - cx;
-          const ryA = a.y - cy;
-          const lenA = Math.hypot(rxA, ryA) || 1;
-          const tangAx = -ryA / lenA;
-          const tangAy = rxA / lenA;
-
-          const pushAmt = Math.min(overlapX, overlapY) * 0.45;
-          const dir = dx * tangAx + dy * tangAy >= 0 ? 1 : -1;
-
-          a.x -= tangAx * pushAmt * dir;
-          a.y -= tangAy * pushAmt * dir;
-          b.x += tangAx * pushAmt * dir;
-          b.y += tangAy * pushAmt * dir;
-          moved = true;
-        }
-      }
-    }
-
-    if (!moved) break;
-  }
-}
-
 function drawMap() {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -452,70 +640,44 @@ function drawMap() {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
 
-  if (!centerMovie && !currentRingNodes.length) return;
+  if (!centerMovie && !simNodes.length) return;
 
-  const cx = width * 0.52 + panX;
-  const cy = height * 0.54 + panY;
-
-  const centerFontSize = Math.max(13, Math.round(15 * zoom));
-  ctx.font = `700 ${centerFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-  const centerLabel = centerMovie
-    ? centerMovie.title.length > 34
-      ? `${centerMovie.title.slice(0, 33)}…`
-      : centerMovie.title
-    : "";
-  const centerW = centerMovie ? Math.max(70, ctx.measureText(centerLabel).width) : 0;
-  const centerH = centerMovie ? centerFontSize + 6 : 0;
-
-  const fontSize = Math.max(11, Math.round(12.5 * zoom));
-  ctx.font = `500 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-
-  const positioned = currentRingNodes.map((n) => {
-    const r = n.radius * zoom * popProgress;
-    const x = cx + Math.cos(n.angle) * r * 1.28;
-    const y = cy + Math.sin(n.angle) * r * 0.92;
-    const textW = Math.max(44, ctx.measureText(n.label).width);
-
-    return {
-      ...n,
-      x,
-      y,
-      w: textW,
-      h: fontSize + 4,
-    };
-  });
-
-  resolveOverlapsRadial(
-    positioned,
-    centerMovie ? { x: cx, y: cy, w: centerW, h: centerH } : null,
-    cx,
-    cy
-  );
+  const cx = width * 0.5;
+  const cy = height * 0.5;
 
   hitTargets = [];
+  ctx.font = `500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
 
-  for (const node of positioned) {
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, popProgress * 1.2);
-    ctx.font = `500 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  for (const node of simNodes) {
+    const screenX = cx + node.x;
+    const screenY = cy + node.y;
+    const textW = Math.max(46, ctx.measureText(node.label).width);
+    const textH = 17;
+
     ctx.fillStyle = getStatusColor(node.movie.id);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(node.label, node.x, node.y);
-    ctx.restore();
+    ctx.fillText(node.label, screenX, screenY);
 
     hitTargets.push({
       movie: node.movie,
-      x: node.x - node.w / 2,
-      y: node.y - node.h / 2,
-      w: node.w,
-      h: node.h,
+      x: screenX - textW / 2,
+      y: screenY - textH / 2,
+      w: textW,
+      h: textH,
       isCenter: false,
     });
   }
 
   if (centerMovie) {
-    ctx.font = `700 ${centerFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.font = `700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    const centerLabel =
+      centerMovie.title.length > 36
+        ? `${centerMovie.title.slice(0, 35)}…`
+        : centerMovie.title;
+    const centerW = Math.max(80, ctx.measureText(centerLabel).width);
+    const centerH = 24;
+
     ctx.fillStyle = getStatusColor(centerMovie.id);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -538,27 +700,21 @@ genreSelect.addEventListener("change", () => {
   if (selectedGenre === "ALL") {
     genreBrowseMode = false;
     if (centerMovie) {
-      currentRingNodes = buildRingNodes(centerMovie);
-      triggerPopOut();
+      rebuildSimulation(centerMovie);
     } else {
-      currentRingNodes = [];
+      simNodes = [];
       drawMap();
     }
     return;
   }
 
   genreBrowseMode = true;
-  zoom = 1;
-  panX = 0;
-  panY = 0;
-
   const firstInGenre = movies.find((m) => matchesGenre(m, selectedGenre));
   if (firstInGenre) {
     centerMovie = firstInGenre;
     emptyCanvasHint.classList.add("hidden");
     renderSidebar();
-    currentRingNodes = buildRingNodes(firstInGenre);
-    triggerPopOut();
+    rebuildSimulation(firstInGenre);
   }
 });
 
@@ -589,7 +745,7 @@ searchInput.addEventListener("input", () => {
       genreBrowseMode = false;
       searchInput.value = m.title;
       searchResults.classList.add("hidden");
-      selectMovie(m, { pushTrail: true, resetView: true, resetDiscovery: true });
+      selectMovie(m, { pushTrail: true, resetDiscovery: true });
     });
     searchResults.appendChild(btn);
   });
@@ -600,18 +756,6 @@ searchInput.addEventListener("input", () => {
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".search-box")) {
     searchResults.classList.add("hidden");
-  }
-});
-
-modeBtn.addEventListener("click", () => {
-  if (clickMode === "focus") {
-    clickMode = "trail";
-    modeBtn.textContent = "Rabbit Hole";
-    modeBtn.classList.add("active");
-  } else {
-    clickMode = "focus";
-    modeBtn.textContent = "Focus Only";
-    modeBtn.classList.remove("active");
   }
 });
 
@@ -657,58 +801,7 @@ statusButtons.forEach((btn) => {
 
 resetBtn.addEventListener("click", resetMap);
 
-function setZoom(nextZoom) {
-  zoom = Math.min(2.2, Math.max(0.35, Number(nextZoom.toFixed(2))));
-  drawMap();
-}
-
-zoomInBtn.addEventListener("click", () => setZoom(zoom + 0.15));
-zoomOutBtn.addEventListener("click", () => setZoom(zoom - 0.15));
-zoomResetBtn.addEventListener("click", () => {
-  zoom = 1;
-  panX = 0;
-  panY = 0;
-  drawMap();
-});
-
-canvas.addEventListener("wheel", (e) => {
-  e.preventDefault();
-  const delta = e.deltaY < 0 ? 0.1 : -0.1;
-  setZoom(zoom + delta);
-}, { passive: false });
-
-canvas.addEventListener("mousedown", (e) => {
-  isDragging = true;
-  dragMoved = false;
-  dragStartX = e.clientX - panX;
-  dragStartY = e.clientY - panY;
-  canvas.classList.add("dragging");
-});
-
-window.addEventListener("mousemove", (e) => {
-  if (!isDragging) return;
-  const nextX = e.clientX - dragStartX;
-  const nextY = e.clientY - dragStartY;
-  if (Math.hypot(nextX - panX, nextY - panY) > 3) {
-    dragMoved = true;
-  }
-  panX = nextX;
-  panY = nextY;
-  drawMap();
-});
-
-window.addEventListener("mouseup", () => {
-  if (!isDragging) return;
-  isDragging = false;
-  canvas.classList.remove("dragging");
-});
-
 canvas.addEventListener("click", (e) => {
-  if (dragMoved) {
-    dragMoved = false;
-    return;
-  }
-
   const rect = canvas.getBoundingClientRect();
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
@@ -724,7 +817,7 @@ canvas.addEventListener("click", (e) => {
 
   if (hit && !hit.isCenter) {
     genreBrowseMode = false;
-    selectMovie(hit.movie, { pushTrail: true, resetView: false, resetDiscovery: false });
+    selectMovie(hit.movie, { pushTrail: true });
   }
 });
 
@@ -746,3 +839,128 @@ async function init() {
 }
 
 init();
+/* ===== Movie Map fixes: keep this at the very bottom of app.js =====
+   These functions intentionally replace the earlier ones with the same name. */
+
+var lastBaseId = null;
+var backLinks = new Map();   // movie id -> movies you reached it from
+var lastSpots = new Map();   // where each title was on the previous map
+
+// Stable neighbors: no randomness, no "already shown" penalty.
+function pickDiscoveryNeighbors(base, count = 45) {
+  if (!base) return [];
+  if (lastBaseId !== null && lastBaseId !== base.id) {
+    if (!backLinks.has(base.id)) backLinks.set(base.id, new Set());
+    backLinks.get(base.id).add(lastBaseId);
+  }
+  lastBaseId = base.id;
+
+  const others = movies.filter((m) => m.id !== base.id);
+  const inGenre = others.filter((m) => matchesGenre(m, selectedGenre));
+  const ranked = (inGenre.length >= count ? inGenre : others)
+    .map((m) => ({ movie: m, sim: normalizedSimilarity(base, m) }))
+    .sort((a, b) => b.sim - a.sim || (b.movie.rating || 0) - (a.movie.rating || 0));
+
+  // The movies you came from always stay, close to the center.
+  const pinned = [...(backLinks.get(base.id) || [])]
+    .map((id) => movieById.get(id))
+    .filter(Boolean)
+    .map((m) => ({ movie: m, sim: ranked[0]?.sim ?? 1 }));
+  const pinnedIds = new Set(pinned.map((p) => p.movie.id));
+
+  return [...pinned, ...ranked.filter((r) => !pinnedIds.has(r.movie.id))].slice(0, count);
+}
+
+// Same movie, same layout. Better matches sit closer to the center.
+function computeOpenCanvasTargets(items, width, height) {
+  return items.map((item, i) => {
+    const angle = i * 2.39996 + (centerMovie ? Number(centerMovie.id) % 7 : 0);
+    const r = 0.2 + 0.78 * Math.sqrt(i / Math.max(1, items.length - 1));
+    return {
+      movie: item.movie,
+      simToCenter: item.sim,
+      tx: Math.cos(angle) * r * width * 0.47,
+      ty: Math.sin(angle) * r * height * 0.46,
+    };
+  });
+}
+
+// Gentle movement: titles slide from where they were, or drift in a little.
+function startGlideLoop() {
+  if (animFrameId) cancelAnimationFrame(animFrameId);
+  for (const n of simNodes) {
+    const old = lastSpots.get(n.movie.id);
+    n.x = old ? old.x : n.targetX * 0.88;
+    n.y = old ? old.y : n.targetY * 0.88;
+  }
+  lastSpots = new Map(simNodes.map((n) => [n.movie.id, { x: n.targetX, y: n.targetY }]));
+  if (centerMovie) lastSpots.set(centerMovie.id, { x: 0, y: 0 });
+
+  let last = performance.now();
+  function tick(now) {
+    const blend = 1 - Math.exp(-3.5 * Math.min(0.032, Math.max(0.004, (now - last) / 1000)));
+    last = now;
+    let moving = false;
+    for (const n of simNodes) {
+      const dx = n.targetX - n.x;
+      const dy = n.targetY - n.y;
+      if (Math.hypot(dx, dy) > 0.5) {
+        n.x += dx * blend;
+        n.y += dy * blend;
+        moving = true;
+      } else {
+        n.x = n.targetX;
+        n.y = n.targetY;
+      }
+    }
+    drawMap();
+    animFrameId = moving ? requestAnimationFrame(tick) : null;
+  }
+  animFrameId = requestAnimationFrame(tick);
+}
+
+// Hand cursor over clickable titles.
+document.getElementById("mapCanvas").addEventListener("mousemove", (e) => {
+  const over = hitTargets.some((t) => !t.isCenter &&
+    e.offsetX >= t.x && e.offsetX <= t.x + t.w && e.offsetY >= t.y && e.offsetY <= t.y + t.h);
+  e.target.style.cursor = over ? "pointer" : "default";
+});
+/* ===== Speed + layout fix: paste BELOW the previous block ===== */
+
+// Work out each movie's mood and keywords once, then reuse them.
+const rememberFor = (fn) => {
+  const cache = new Map();
+  return (movie) => {
+    if (!cache.has(movie)) cache.set(movie, fn(movie));
+    return cache.get(movie);
+  };
+};
+getMoodProfile = rememberFor(getMoodProfile);
+extractKeywords = rememberFor(extractKeywords);
+
+// Irregular but repeatable: the same input always gives the same "random" number.
+function seeded(n) {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+// Distance follows the real similarity score, not the position in the list.
+function computeOpenCanvasTargets(items, width, height) {
+  const sims = items.map((i) => i.sim);
+  const max = Math.max(...sims);
+  const span = Math.max(0.01, max - Math.min(...sims));
+  const centerId = centerMovie ? Number(centerMovie.id) : 0;
+
+  return items.map((item) => {
+    const key = Number(item.movie.id) + centerId * 31;
+    const angle = seeded(key) * Math.PI * 2;
+    const distance = (max - item.sim) / span;
+    const r = Math.min(1, Math.max(0.15, 0.18 + 0.78 * distance + (seeded(key + 1) - 0.5) * 0.2));
+    return {
+      movie: item.movie,
+      simToCenter: item.sim,
+      tx: Math.cos(angle) * r * width * 0.47,
+      ty: Math.sin(angle) * r * height * 0.46,
+    };
+  });
+}

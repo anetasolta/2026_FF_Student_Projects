@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Movie Rabbit Hole Map</title>
+  <title>Movie Map</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -27,14 +27,10 @@
       </div>
 
       <p class="helper-text">
-        Type a movie title to pop out similar movies around it. Click any movie
-        title on the map to make it the bold center and go deeper.
+        Search a movie title to explore similar movies around it. Closer titles
+        indicate higher similarity. Click any movie title on the map to focus
+        on it.
       </p>
-
-      <div class="mode-box">
-        <span>Click behavior:</span>
-        <button id="modeBtn" type="button">Focus Only</button>
-      </div>
 
       <div class="legend">
         <span><i class="dot unseen"></i>Unseen</span>
@@ -58,7 +54,7 @@
       </section>
 
       <section class="trail-section">
-        <div class="trail-heading">RABBIT HOLE TRAIL</div>
+        <div class="trail-heading">VISITED MOVIES</div>
         <ol id="trailList" class="trail-list"></ol>
         <button id="resetBtn" type="button" class="reset-btn">Reset Map</button>
       </section>

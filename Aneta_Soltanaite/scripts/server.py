@@ -51,6 +51,7 @@ def load_movies():
             "genre": primary_g,
             "genres": row["genre_list"],
             "rating": rating_val,
+            "votes": int(row["vote_count"]) if pd.notna(row["vote_count"]) else 0,
             "overview": overview_val,
             "runtime_norm": round(((rt_val - min_rt) / rt_span) * 2.0 - 1.0, 4),
             "genre_norm": round((genre_to_idx[primary_g] / genre_span) * 2.0 - 1.0, 4),

@@ -191,19 +191,36 @@ function moodSimilarity(a, b) {
   return Math.max(0, Math.min(1, dot / (Math.sqrt(magA) * Math.sqrt(magB))));
 }
 
+function getTopTwoGenres(movie) {
+  if (!movie) return [];
+  if (Array.isArray(movie.genres) && movie.genres.length) {
+    return movie.genres
+      .map((g) => String(g || "").trim())
+      .filter(Boolean)
+      .slice(0, 2);
+  }
+  return movie.genre ? [String(movie.genre).trim()] : [];
+}
+
 function normalizedSimilarity(base, candidate) {
   if (!base || !candidate || base.id === candidate.id) return 0;
 
-  const baseGenres = new Set(base.genres || (base.genre ? [base.genre] : []));
-  const candGenres = new Set(candidate.genres || (candidate.genre ? [candidate.genre] : []));
-  let sharedGenres = 0;
-  for (const g of baseGenres) {
-    if (candGenres.has(g)) sharedGenres += 1;
-  }
-  const unionGenres = new Set([...baseGenres, ...candGenres]).size || 1;
-  const jaccard = sharedGenres / unionGenres;
+  const topA = getTopTwoGenres(base);
+  const topB = getTopTwoGenres(candidate);
+  const setA = new Set(topA);
+  const setB = new Set(topB);
 
-  const samePrimary = base.genre && candidate.genre && base.genre === candidate.genre ? 1 : 0;
+  let sharedTopTwo = 0;
+  for (const g of setA) {
+    if (setB.has(g)) sharedTopTwo += 1;
+  }
+  const unionTopTwo = new Set([...topA, ...topB]).size || 1;
+  const twoGenreJaccard = (base.genres || []).filter((g) => (candidate.genres || []).includes(g)).length /
+  (new Set([...(base.genres || []), ...(candidate.genres || [])]).size || 1);
+
+  const primaryA = topA[0] || base.genre || "";
+  const primaryB = topB[0] || candidate.genre || "";
+  const samePrimary = primaryA && primaryB && primaryA === primaryB ? 1 : 0;
 
   const kwA = extractKeywords(base);
   const kwB = extractKeywords(candidate);
@@ -225,47 +242,17 @@ function normalizedSimilarity(base, candidate) {
   const yearSimilarity = 1 - yearDiff / 28;
 
   const weighted =
-    vibeSim * 3.4 +
-    jaccard * 2.1 +
-    samePrimary * 0.9 +
-    kwSim * 1.4 +
+    vibeSim * 3.1 +
+    twoGenreJaccard * 2.2 +
+    samePrimary * 0.55 +
+    kwSim * 1.5 +
     rtSimilarity * 0.6 +
-    yearSimilarity * 0.6;
+    yearSimilarity * 0.6 +
+    3 * Math.min(1, Math.log(Math.max(1, candidate.votes || 1)) / Math.log(40000));
 
-  return Math.max(0, Math.min(1, weighted / 9.0));
+  return Math.max(0, Math.min(1, weighted / 11.55));
 }
 
-function pickDiscoveryNeighbors(base, count = 65) {
-  if (!base) return [];
-
-  const genrePool = movies.filter((m) => m.id !== base.id && matchesGenre(m, selectedGenre));
-  const fullPool = genrePool.length >= count ? genrePool : movies.filter((m) => m.id !== base.id);
-
-  const withSim = fullPool.map((m) => ({
-    movie: m,
-    sim: normalizedSimilarity(base, m),
-  }));
-
-  const unseen = withSim.filter((item) => !shownIds.has(item.movie.id));
-  const alreadyShown = withSim.filter((item) => shownIds.has(item.movie.id));
-
-  const rankItems = (list, bonus) =>
-    list.map((item) => ({
-      ...item,
-      rankScore: item.sim + bonus + Math.random() * 0.08,
-    }));
-
-  const ranked = [
-    ...rankItems(unseen, 0.3),
-    ...rankItems(alreadyShown, -0.35),
-  ].sort((a, b) => b.rankScore - a.rankScore);
-
-  const picked = ranked.slice(0, count);
-  for (const item of picked) {
-    shownIds.add(item.movie.id);
-  }
-  return picked;
-}
 
 function formatVibe(movie) {
   const genres = movie.genres && movie.genres.length ? movie.genres : [movie.genre].filter(Boolean);
@@ -275,88 +262,13 @@ function formatVibe(movie) {
   return lead ? `${lead} · ${pace}` : pace;
 }
 
-function computeOpenCanvasTargets(items, width, height) {
-  if (!items.length) return [];
-
-  const maxX = Math.max(420, width * 0.48);
-  const maxY = Math.max(300, height * 0.46);
-
-  const sorted = [...items].sort((a, b) => b.sim - a.sim);
-  const maxSim = sorted[0]?.sim || 1;
-  const minSim = sorted[sorted.length - 1]?.sim || 0;
-  const simSpan = Math.max(0.05, maxSim - minSim);
-
-  const clusterCount = Math.min(10, Math.max(7, Math.floor(items.length / 7)));
-  const clusters = [];
-
-  for (let c = 0; c < clusterCount; c++) {
-    const pickIdx = Math.min(
-      sorted.length - 1,
-      Math.floor((c / clusterCount) * sorted.length)
-    );
-    const seed = sorted[pickIdx];
-    const relSim = (seed.sim - minSim) / simSpan;
-    const distNorm = 1 - Math.max(0, Math.min(1, relSim));
-    const angle = -Math.PI * 0.9 + c * ((Math.PI * 1.95) / clusterCount) + (Math.random() - 0.5) * 0.4;
-    const radScale = 0.25 + distNorm * 0.74;
-
-    clusters.push({
-      movie: seed.movie,
-      x: Math.cos(angle) * maxX * radScale,
-      y: Math.sin(angle) * maxY * radScale,
-    });
-  }
-
-  return items.map((item, idx) => {
-    let bestCluster = clusters[0];
-    let bestPairSim = -1;
-    for (const cl of clusters) {
-      const pSim = normalizedSimilarity(item.movie, cl.movie);
-      if (pSim > bestPairSim) {
-        bestPairSim = pSim;
-        bestCluster = cl;
-      }
-    }
-
-    const relSim = (item.sim - minSim) / simSpan;
-    const clampedRel = Math.max(0, Math.min(1, relSim));
-    const simDist = 0.22 + Math.pow(1 - clampedRel, 0.95) * 0.77;
-
-    const sectorAngle = (idx / Math.max(1, items.length)) * Math.PI * 2;
-    const angle = sectorAngle + (Math.random() - 0.5) * 0.75;
-
-    const rawCos = Math.cos(angle);
-    const rawSin = Math.sin(angle);
-    const boxScale = 1 / Math.max(Math.abs(rawCos) * 0.85 + Math.abs(rawSin) * 0.15, Math.abs(rawSin) * 0.85 + Math.abs(rawCos) * 0.15, 0.65);
-
-    const broadX = rawCos * boxScale * maxX * simDist;
-    const broadY = rawSin * boxScale * maxY * simDist;
-
-    const pull = Math.min(0.45, Math.max(0.08, bestPairSim * 0.55));
-    const spread = 60 + (1 - Math.min(1, bestPairSim)) * 175;
-    const cAngle = Math.random() * Math.PI * 2;
-    const clusterX = bestCluster.x + Math.cos(cAngle) * spread * 1.15;
-    const clusterY = bestCluster.y + Math.sin(cAngle) * spread * 0.95;
-
-    const tx = broadX * (1 - pull) + clusterX * pull;
-    const ty = broadY * (1 - pull) + clusterY * pull;
-
-    return {
-      movie: item.movie,
-      simToCenter: item.sim,
-      tx: Math.max(-maxX, Math.min(maxX, tx)),
-      ty: Math.max(-maxY, Math.min(maxY, ty)),
-    };
-  });
-}
-
 function resolveOverlaps(nodes, width, height, centerW, centerH) {
   const padX = 16;
   const padY = 10;
   const boundX = Math.max(140, width * 0.5 - 14);
   const boundY = Math.max(110, height * 0.5 - 14);
 
-  for (let pass = 0; pass < 55; pass++) {
+  for (let pass = 0; pass < 300; pass++) {
     let anyOverlap = false;
 
     for (let i = 0; i < nodes.length; i++) {
@@ -430,7 +342,7 @@ function rebuildSimulation(movie) {
         sim: movie ? normalizedSimilarity(movie, m) : 0.5,
       }));
   } else {
-    candidates = pickDiscoveryNeighbors(movie, 65);
+    candidates = pickDiscoveryNeighbors(movie, 60);
   }
 
   const rawTargets = computeOpenCanvasTargets(candidates, width, height);
@@ -483,45 +395,6 @@ function rebuildSimulation(movie) {
   startGlideLoop();
 }
 
-function startGlideLoop() {
-  if (animFrameId) {
-    cancelAnimationFrame(animFrameId);
-    animFrameId = null;
-  }
-  lastFrameTime = performance.now();
-
-  function tick(now) {
-    const dt = Math.min(0.032, Math.max(0.004, (now - lastFrameTime) / 1000));
-    lastFrameTime = now;
-
-    const blend = 1 - Math.exp(-6.2 * dt);
-    let anyMoving = false;
-
-    for (const n of simNodes) {
-      const dx = n.targetX - n.x;
-      const dy = n.targetY - n.y;
-      if (Math.hypot(dx, dy) > 0.5) {
-        n.x += dx * blend;
-        n.y += dy * blend;
-        anyMoving = true;
-      } else {
-        n.x = n.targetX;
-        n.y = n.targetY;
-      }
-    }
-
-    drawMap();
-
-    if (anyMoving) {
-      animFrameId = requestAnimationFrame(tick);
-    } else {
-      animFrameId = null;
-    }
-  }
-
-  animFrameId = requestAnimationFrame(tick);
-}
-
 function selectMovie(movie, { pushTrail = true, resetDiscovery = false } = {}) {
   if (!movie) return;
 
@@ -539,8 +412,8 @@ function selectMovie(movie, { pushTrail = true, resetDiscovery = false } = {}) {
       trail.splice(existingIdx, 1);
     }
     trail.push(movie.id);
-    if (trail.length > 10) {
-      trail = trail.slice(trail.length - 10);
+    if (trail.length > 30) {
+      trail = trail.slice(trail.length - 30);
     }
   } else if (!trail.includes(movie.id)) {
     trail.push(movie.id);
@@ -620,6 +493,7 @@ function renderSidebar() {
     });
     trailListEl.appendChild(li);
   });
+  trailListEl.scrollTop = trailListEl.scrollHeight;
 }
 
 function resizeCanvas() {
@@ -696,26 +570,8 @@ function drawMap() {
 
 genreSelect.addEventListener("change", () => {
   selectedGenre = genreSelect.value;
-
-  if (selectedGenre === "ALL") {
-    genreBrowseMode = false;
-    if (centerMovie) {
-      rebuildSimulation(centerMovie);
-    } else {
-      simNodes = [];
-      drawMap();
-    }
-    return;
-  }
-
-  genreBrowseMode = true;
-  const firstInGenre = movies.find((m) => matchesGenre(m, selectedGenre));
-  if (firstInGenre) {
-    centerMovie = firstInGenre;
-    emptyCanvasHint.classList.add("hidden");
-    renderSidebar();
-    rebuildSimulation(firstInGenre);
-  }
+  genreBrowseMode = false;
+  if (centerMovie) rebuildSimulation(centerMovie);
 });
 
 searchInput.addEventListener("input", () => {
@@ -858,41 +714,43 @@ function pickDiscoveryNeighbors(base, count = 45) {
     .map((m) => ({ movie: m, sim: normalizedSimilarity(base, m) }))
     .sort((a, b) => b.sim - a.sim || (b.movie.rating || 0) - (a.movie.rating || 0));
 
-  const pinned = [...(backLinks.get(base.id) || [])]
-    .map((id) => movieById.get(id))
-    .filter(Boolean)
-    .map((m) => ({ movie: m, sim: ranked[0]?.sim ?? 1 }));
-  const pinnedIds = new Set(pinned.map((p) => p.movie.id));
+  const picked = new Map();
+  for (const id of backLinks.get(base.id) || []) {
+    const m = movieById.get(id);
+    if (m) picked.set(id, { movie: m, sim: normalizedSimilarity(base, m) });
+  }
 
-  return [...pinned, ...ranked.filter((r) => !pinnedIds.has(r.movie.id))].slice(0, count);
-}
+  if (selectedGenre === "ALL") {
+    const covered = new Set(getTopTwoGenres(base));
+    for (const item of ranked) {
+      const genre = getTopTwoGenres(item.movie)[0];
+      if (genre && !covered.has(genre)) {
+        covered.add(genre);
+        picked.set(item.movie.id, item);
+      }
+    }
+  }
 
-function computeOpenCanvasTargets(items, width, height) {
-  return items.map((item, i) => {
-    const angle = i * 2.39996 + (centerMovie ? Number(centerMovie.id) % 7 : 0);
-    const r = 0.2 + 0.78 * Math.sqrt(i / Math.max(1, items.length - 1));
-    return {
-      movie: item.movie,
-      simToCenter: item.sim,
-      tx: Math.cos(angle) * r * width * 0.47,
-      ty: Math.sin(angle) * r * height * 0.46,
-    };
-  });
+  for (const item of ranked) {
+    if (picked.size >= count) break;
+    if (!picked.has(item.movie.id)) picked.set(item.movie.id, item);
+  }
+  return [...picked.values()];
 }
 
 function startGlideLoop() {
   if (animFrameId) cancelAnimationFrame(animFrameId);
   for (const n of simNodes) {
     const old = lastSpots.get(n.movie.id);
-    n.x = old ? old.x : n.targetX * 0.88;
-    n.y = old ? old.y : n.targetY * 0.88;
+    n.x = old ? old.x : n.targetX * 0.6;
+    n.y = old ? old.y : n.targetY * 0.6;
   }
   lastSpots = new Map(simNodes.map((n) => [n.movie.id, { x: n.targetX, y: n.targetY }]));
   if (centerMovie) lastSpots.set(centerMovie.id, { x: 0, y: 0 });
 
   let last = performance.now();
   function tick(now) {
-    const blend = 1 - Math.exp(-3.5 * Math.min(0.032, Math.max(0.004, (now - last) / 1000)));
+    const blend = 1 - Math.exp(-6 * Math.min(0.032, Math.max(0.004, (now - last) / 1000)));
     last = now;
     let moving = false;
     for (const n of simNodes) {

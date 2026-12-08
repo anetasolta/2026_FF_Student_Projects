@@ -375,3 +375,7 @@ body {
 .zoom-controls { display: none; }
 #mapCanvas { cursor: default; }
 .trail-list { list-style: none; padding-left: 0; }
+.trail-list { max-height: 200px; overflow-y: auto; }
+.trail-list::-webkit-scrollbar { width: 8px; }
+.trail-list::-webkit-scrollbar-track { background: #fff7fe; border-radius: 4px; }
+.trail-list::-webkit-scrollbar-thumb { background: #dc9ac9; border-radius: 4px; }

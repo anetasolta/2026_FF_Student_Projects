@@ -1,3 +1,89 @@
+const NEIGHBOR_COUNT = 60;
+const TRAIL_LIMIT = 30;
+const SEARCH_LIMIT = 8;
+
+const rootStyle = getComputedStyle(document.documentElement);
+const cssVar = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
+const COLORS = {
+  unseen: cssVar("--ink", "#141414"),
+  seen: cssVar("--seen", "#e557c4"),
+  want: cssVar("--want", "#f28531"),
+  canvas: cssVar("--canvas-bg", "#fff7fe"),
+};
+
+const FONT_STACK = `-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+const LABEL_FONT = `500 12px ${FONT_STACK}`;
+const CENTER_FONT = `700 16px ${FONT_STACK}`;
+const LABEL_HEIGHT = 17;
+const CENTER_HEIGHT = 24;
+const LABEL_MIN_WIDTH = 46;
+const CENTER_MIN_WIDTH = 80;
+const LABEL_MAX_CHARS = 28;
+const CENTER_MAX_CHARS = 36;
+
+const WEIGHTS = {
+  mood: 3.1,
+  genres: 2.2,
+  primaryGenre: 0.55,
+  keywords: 1.5,
+  runtime: 0.6,
+  year: 0.6,
+  popularity: 3,
+};
+const WEIGHT_TOTAL = Object.values(WEIGHTS).reduce((sum, w) => sum + w, 0);
+
+const SHARED_KEYWORDS_FOR_FULL_SCORE = 2.5;
+const RUNTIME_GAP_MINUTES = 90;
+const DEFAULT_RUNTIME = 105;
+const YEAR_GAP_LIMIT = 28;
+const DEFAULT_YEAR_GAP = 12;
+const POPULARITY_FULL_VOTES = 40000;
+
+const STOP_WORDS = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "into", "after",
+  "when", "where", "who", "whom", "their", "there", "they", "them", "have",
+  "has", "had", "was", "were", "are", "is", "be", "been", "being", "a", "an",
+  "of", "to", "in", "on", "at", "by", "as", "it", "its", "his", "her", "out",
+  "up", "down", "over", "under", "about", "one", "two", "three", "new", "man",
+  "woman", "life", "world", "story", "young", "find", "finds", "must", "will",
+]);
+
+const MOOD_LEXICON = {
+  dark_thriller: [
+    "dark", "obsessive", "obsession", "manipulative", "deception", "lies", "secret",
+    "secrets", "investigation", "detective", "murder", "killer", "crime", "criminal",
+    "night", "media", "press", "journalist", "reporter", "missing", "wife", "husband",
+    "marriage", "twisted", "paranoia", "suspense", "psychological", "revenge", "guilt",
+    "trap", "danger", "stalk", "chase", "noir", "bleak", "gritty", "zodiac", "gone",
+  ],
+  emotional_drama: [
+    "family", "grief", "loss", "love", "relationship", "mother", "father",
+    "son", "daughter", "brother", "sister", "memory", "memories", "past", "hope",
+    "healing", "alone", "loneliness", "identity", "dream", "dreams", "struggle",
+    "heart", "soul", "human", "truth", "forgive", "forgiveness", "home", "broken",
+  ],
+  sci_fi_mindbend: [
+    "space", "planet", "earth", "future", "time", "reality", "alien", "aliens",
+    "ai", "artificial", "experiment", "simulation", "dimension", "voyage", "mission",
+    "colony", "machine", "machines", "quantum", "cosmic", "stars", "orbit", "survival",
+  ],
+  adventure_action: [
+    "war", "battle", "fight", "soldier", "army", "mission", "escape", "quest",
+    "kingdom", "ancient", "weapon", "hero", "heist", "gang", "outlaw", "survival",
+    "action", "explosive", "vengeance", "merciless", "rogue", "strike",
+  ],
+  light_fun: [
+    "funny", "comedy", "hilarious", "wedding", "party", "friends", "friendship",
+    "college", "road", "trip", "quirky", "charming", "romance", "romantic",
+    "misadventure", "awkward", "laugh", "laughs", "summer", "crazy",
+  ],
+  horror_supernatural: [
+    "haunted", "ghost", "ghosts", "demon", "evil", "curse", "cursed", "blood",
+    "terror", "nightmare", "monster", "monsters", "witch", "possession", "shadow",
+    "shadows", "scream", "creepy", "supernatural", "spirit", "spirits", "get out",
+  ],
+};
+
 const canvas = document.getElementById("mapCanvas");
 const ctx = canvas.getContext("2d");
 
@@ -11,7 +97,6 @@ const movieTitleEl = document.getElementById("movieTitle");
 const movieMetaEl = document.getElementById("movieMeta");
 const movieVibeEl = document.getElementById("movieVibe");
 const movieOverviewEl = document.getElementById("movieOverview");
-
 const statusButtons = document.querySelectorAll(".actions-row button");
 const trailListEl = document.getElementById("trailList");
 const resetBtn = document.getElementById("resetBtn");
@@ -20,117 +105,37 @@ let movies = [];
 let movieById = new Map();
 let statuses = {};
 let selectedGenre = "ALL";
-let genreBrowseMode = false;
 
 let centerMovie = null;
 let trail = [];
 
-let shownIds = new Set();
 let simNodes = [];
-
-let animFrameId = null;
-let lastFrameTime = 0;
 let hitTargets = [];
+let animFrameId = null;
 
-const STOP_WORDS = new Set([
-  "the", "and", "for", "with", "from", "that", "this", "into", "after",
-  "when", "where", "who", "whom", "their", "there", "they", "them", "have",
-  "has", "had", "was", "were", "are", "is", "be", "been", "being", "a", "an",
-  "of", "to", "in", "on", "at", "by", "as", "it", "its", "his", "her", "out",
-  "up", "down", "over", "under", "about", "one", "two", "three", "new", "man",
-  "woman", "life", "world", "story", "young", "find", "finds", "must", "will"
-]);
+let previousCenterId = null;
+const backLinks = new Map();
+let lastSpots = new Map();
 
-const MOOD_LEXICON = {
-  dark_thriller: [
-    "dark", "obsessive", "obsession", "manipulative", "deception", "lies", "secret",
-    "secrets", "investigation", "detective", "murder", "killer", "crime", "criminal",
-    "night", "media", "press", "journalist", "reporter", "missing", "wife", "husband",
-    "marriage", "twisted", "paranoia", "suspense", "psychological", "revenge", "guilt",
-    "trap", "danger", "stalk", "chase", "noir", "bleak", "gritty", "zodiac", "gone"
-  ],
-  emotional_drama: [
-    "family", "grief", "loss", "love", "relationship", "mother", "father",
-    "son", "daughter", "brother", "sister", "memory", "memories", "past", "hope",
-    "healing", "alone", "loneliness", "identity", "dream", "dreams", "struggle",
-    "heart", "soul", "human", "truth", "forgive", "forgiveness", "home", "broken"
-  ],
-  sci_fi_mindbend: [
-    "space", "planet", "earth", "future", "time", "reality", "alien", "aliens",
-    "ai", "artificial", "experiment", "simulation", "dimension", "voyage", "mission",
-    "colony", "machine", "machines", "quantum", "cosmic", "stars", "orbit", "survival"
-  ],
-  adventure_action: [
-    "war", "battle", "fight", "soldier", "army", "mission", "escape", "quest",
-    "kingdom", "ancient", "weapon", "hero", "heist", "gang", "outlaw", "survival",
-    "action", "explosive", "vengeance", "merciless", "rogue", "strike"
-  ],
-  light_fun: [
-    "funny", "comedy", "hilarious", "wedding", "party", "friends", "friendship",
-    "college", "road", "trip", "quirky", "charming", "romance", "romantic",
-    "misadventure", "awkward", "laugh", "laughs", "summer", "crazy"
-  ],
-  horror_supernatural: [
-    "haunted", "ghost", "ghosts", "demon", "evil", "curse", "cursed", "blood",
-    "terror", "nightmare", "monster", "monsters", "witch", "possession", "shadow",
-    "shadows", "scream", "creepy", "supernatural", "spirit", "spirits", "get out"
-  ]
+const memoize = (fn) => {
+  const cache = new Map();
+  return (movie) => {
+    if (!cache.has(movie)) cache.set(movie, fn(movie));
+    return cache.get(movie);
+  };
 };
 
-function normalizeStatus(raw) {
-  if (raw === "seen" || raw === "watched") return "seen";
-  if (raw === "want_to_see" || raw === "watchlist") return "want_to_see";
-  return "";
-}
+const genresOf = (movie) => (movie.genres && movie.genres.length ? movie.genres : [movie.genre].filter(Boolean));
+const primaryGenreOf = (movie) => genresOf(movie)[0] || "";
 
-function getStatusColor(movieId) {
-  const st = normalizeStatus(statuses[String(movieId)]);
-  if (st === "seen") return "#e557c4";
-  if (st === "want_to_see") return "#f28531";
-  return "#141414";
-}
-
-function matchesGenre(movie, genre) {
-  if (!genre || genre === "ALL") return true;
-  if (movie.genre === genre) return true;
-  return Array.isArray(movie.genres) && movie.genres.includes(genre);
-}
-
-function populateGenres(list) {
-  const set = new Set();
-  for (const m of list) {
-    if (m.genre) set.add(m.genre);
-    if (Array.isArray(m.genres)) {
-      for (const g of m.genres) {
-        if (g) set.add(g);
-      }
-    }
-  }
-  genreSelect.innerHTML = `<option value="ALL">All genres</option>`;
-  [...set].sort().forEach((g) => {
-    const opt = document.createElement("option");
-    opt.value = g;
-    opt.textContent = g;
-    genreSelect.appendChild(opt);
-  });
-}
-
-function extractKeywords(movie) {
+const extractKeywords = memoize((movie) => {
   const text = `${movie.title || ""} ${movie.overview || ""}`.toLowerCase();
   const words = text.match(/[a-z]{4,}/g) || [];
-  const kw = new Set();
-  for (const w of words) {
-    if (!STOP_WORDS.has(w)) kw.add(w);
-  }
-  return kw;
-}
+  return new Set(words.filter((w) => !STOP_WORDS.has(w)));
+});
 
-function getMoodProfile(movie) {
-  const genres = new Set(
-    (movie.genres && movie.genres.length ? movie.genres : [movie.genre].filter(Boolean)).map((g) =>
-      String(g).toLowerCase()
-    )
-  );
+const getMoodProfile = memoize((movie) => {
+  const genres = new Set(genresOf(movie).map((g) => String(g).toLowerCase()));
   const text = ` ${`${movie.title || ""} ${movie.overview || ""}`.toLowerCase().replace(/[^a-z]+/g, " ")} `;
 
   const scores = {
@@ -142,588 +147,107 @@ function getMoodProfile(movie) {
     horror_supernatural: 0,
   };
 
-  if (genres.has("thriller") || genres.has("crime") || genres.has("mystery")) {
-    scores.dark_thriller += 1.5;
-  }
+  if (genres.has("thriller") || genres.has("crime") || genres.has("mystery")) scores.dark_thriller += 1.5;
   if (genres.has("drama")) {
     scores.emotional_drama += 1.0;
     scores.dark_thriller += 0.4;
   }
-  if (genres.has("science fiction") || genres.has("fantasy")) {
-    scores.sci_fi_mindbend += 1.3;
-  }
-  if (genres.has("action") || genres.has("adventure") || genres.has("war")) {
-    scores.adventure_action += 1.3;
-  }
-  if (genres.has("comedy") || genres.has("romance") || genres.has("family")) {
-    scores.light_fun += 1.25;
-  }
+  if (genres.has("science fiction") || genres.has("fantasy")) scores.sci_fi_mindbend += 1.3;
+  if (genres.has("action") || genres.has("adventure") || genres.has("war")) scores.adventure_action += 1.3;
+  if (genres.has("comedy") || genres.has("romance") || genres.has("family")) scores.light_fun += 1.25;
   if (genres.has("horror")) {
     scores.horror_supernatural += 1.4;
     scores.dark_thriller += 0.45;
   }
 
-  for (const [bucket, words] of Object.entries(MOOD_LEXICON)) {
-    for (const term of words) {
-      if (text.includes(` ${term} `)) {
-        scores[bucket] += 0.35;
-      }
+  for (const [mood, words] of Object.entries(MOOD_LEXICON)) {
+    for (const word of words) {
+      if (text.includes(` ${word} `)) scores[mood] += 0.35;
     }
   }
-
   return scores;
-}
+});
 
 function moodSimilarity(a, b) {
-  const pA = getMoodProfile(a);
-  const pB = getMoodProfile(b);
-  const keys = Object.keys(pA);
+  const profileA = getMoodProfile(a);
+  const profileB = getMoodProfile(b);
 
   let dot = 0;
   let magA = 0;
   let magB = 0;
-  for (const k of keys) {
-    dot += pA[k] * pB[k];
-    magA += pA[k] * pA[k];
-    magB += pB[k] * pB[k];
+  for (const mood of Object.keys(profileA)) {
+    dot += profileA[mood] * profileB[mood];
+    magA += profileA[mood] ** 2;
+    magB += profileB[mood] ** 2;
   }
   if (magA === 0 || magB === 0) return 0;
   return Math.max(0, Math.min(1, dot / (Math.sqrt(magA) * Math.sqrt(magB))));
 }
 
-function getTopTwoGenres(movie) {
-  if (!movie) return [];
-  if (Array.isArray(movie.genres) && movie.genres.length) {
-    return movie.genres
-      .map((g) => String(g || "").trim())
-      .filter(Boolean)
-      .slice(0, 2);
-  }
-  return movie.genre ? [String(movie.genre).trim()] : [];
-}
-
 function normalizedSimilarity(base, candidate) {
   if (!base || !candidate || base.id === candidate.id) return 0;
 
-  const topA = getTopTwoGenres(base);
-  const topB = getTopTwoGenres(candidate);
-  const setA = new Set(topA);
-  const setB = new Set(topB);
+  const genresA = genresOf(base);
+  const genresB = genresOf(candidate);
+  const sharedGenres = genresA.filter((g) => genresB.includes(g)).length;
+  const genreJaccard = sharedGenres / (new Set([...genresA, ...genresB]).size || 1);
 
-  let sharedTopTwo = 0;
-  for (const g of setA) {
-    if (setB.has(g)) sharedTopTwo += 1;
+  const samePrimary = primaryGenreOf(base) && primaryGenreOf(base) === primaryGenreOf(candidate) ? 1 : 0;
+
+  const keywordsB = extractKeywords(candidate);
+  let sharedKeywords = 0;
+  for (const word of extractKeywords(base)) {
+    if (keywordsB.has(word)) sharedKeywords += 1;
   }
-  const unionTopTwo = new Set([...topA, ...topB]).size || 1;
-  const twoGenreJaccard = (base.genres || []).filter((g) => (candidate.genres || []).includes(g)).length /
-  (new Set([...(base.genres || []), ...(candidate.genres || [])]).size || 1);
+  const keywordSim = Math.min(1, sharedKeywords / SHARED_KEYWORDS_FOR_FULL_SCORE);
 
-  const primaryA = topA[0] || base.genre || "";
-  const primaryB = topB[0] || candidate.genre || "";
-  const samePrimary = primaryA && primaryB && primaryA === primaryB ? 1 : 0;
+  const runtimeGap = Math.abs((Number(base.runtime) || DEFAULT_RUNTIME) - (Number(candidate.runtime) || DEFAULT_RUNTIME));
+  const runtimeSim = Math.max(0, 1 - runtimeGap / RUNTIME_GAP_MINUTES);
 
-  const kwA = extractKeywords(base);
-  const kwB = extractKeywords(candidate);
-  let sharedKw = 0;
-  for (const k of kwA) {
-    if (kwB.has(k)) sharedKw += 1;
-  }
-  const kwSim = Math.min(1, sharedKw / 2.5);
+  const yearGap = base.year && candidate.year
+    ? Math.min(YEAR_GAP_LIMIT, Math.abs(Number(base.year) - Number(candidate.year)))
+    : DEFAULT_YEAR_GAP;
+  const yearSim = 1 - yearGap / YEAR_GAP_LIMIT;
 
-  const vibeSim = moodSimilarity(base, candidate);
-
-  const rtDiff = Math.abs((Number(base.runtime) || 105) - (Number(candidate.runtime) || 105));
-  const rtSimilarity = Math.max(0, 1 - rtDiff / 90);
-
-  const yearDiff =
-    base.year && candidate.year
-      ? Math.min(28, Math.abs(Number(base.year) - Number(candidate.year)))
-      : 12;
-  const yearSimilarity = 1 - yearDiff / 28;
+  const popularity = Math.min(1, Math.log(Math.max(1, candidate.votes || 1)) / Math.log(POPULARITY_FULL_VOTES));
 
   const weighted =
-    vibeSim * 3.1 +
-    twoGenreJaccard * 2.2 +
-    samePrimary * 0.55 +
-    kwSim * 1.5 +
-    rtSimilarity * 0.6 +
-    yearSimilarity * 0.6 +
-    3 * Math.min(1, Math.log(Math.max(1, candidate.votes || 1)) / Math.log(40000));
+    moodSimilarity(base, candidate) * WEIGHTS.mood +
+    genreJaccard * WEIGHTS.genres +
+    samePrimary * WEIGHTS.primaryGenre +
+    keywordSim * WEIGHTS.keywords +
+    runtimeSim * WEIGHTS.runtime +
+    yearSim * WEIGHTS.year +
+    popularity * WEIGHTS.popularity;
 
-  return Math.max(0, Math.min(1, weighted / 11.55));
+  return Math.max(0, Math.min(1, weighted / WEIGHT_TOTAL));
 }
 
-
-function formatVibe(movie) {
-  const genres = movie.genres && movie.genres.length ? movie.genres : [movie.genre].filter(Boolean);
-  const rt = Number(movie.runtime) || 0;
-  const pace = rt >= 150 ? "Epic & Immersive" : rt >= 115 ? "Atmospheric & Driven" : "Tight & Punchy";
-  const lead = genres.slice(0, 2).join(" & ");
-  return lead ? `${lead} · ${pace}` : pace;
+function matchesGenre(movie, genre) {
+  if (!genre || genre === "ALL") return true;
+  return movie.genre === genre || (Array.isArray(movie.genres) && movie.genres.includes(genre));
 }
 
-function resolveOverlaps(nodes, width, height, centerW, centerH) {
-  const padX = 16;
-  const padY = 10;
-  const boundX = Math.max(140, width * 0.5 - 14);
-  const boundY = Math.max(110, height * 0.5 - 14);
-
-  for (let pass = 0; pass < 300; pass++) {
-    let anyOverlap = false;
-
-    for (let i = 0; i < nodes.length; i++) {
-      const a = nodes[i];
-
-      if (centerMovie) {
-        const reqCX = (a.w + centerW) * 0.5 + 30;
-        const reqCY = (a.h + centerH) * 0.5 + 18;
-        const ovX = reqCX - Math.abs(a.x);
-        const ovY = reqCY - Math.abs(a.y);
-
-        if (ovX > 0 && ovY > 0) {
-          anyOverlap = true;
-          if (ovX < ovY) {
-            a.x += (a.x >= 0 ? 1 : -1) * (ovX + 1.2);
-          } else {
-            a.y += (a.y >= 0 ? 1 : -1) * (ovY + 1.2);
-          }
-        }
-      }
-
-      for (let j = i + 1; j < nodes.length; j++) {
-        const b = nodes[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const reqX = (a.w + b.w) * 0.5 + padX;
-        const reqY = (a.h + b.h) * 0.5 + padY;
-
-        const ovX = reqX - Math.abs(dx);
-        const ovY = reqY - Math.abs(dy);
-
-        if (ovX > 0 && ovY > 0) {
-          anyOverlap = true;
-          if (ovX < ovY) {
-            const dir = dx >= 0 ? 1 : -1;
-            const shift = ovX * 0.54 + 0.8;
-            a.x -= dir * shift;
-            b.x += dir * shift;
-          } else {
-            const dir = dy >= 0 ? 1 : -1;
-            const shift = ovY * 0.54 + 0.8;
-            a.y -= dir * shift;
-            b.y += dir * shift;
-          }
-        }
-      }
-
-      const maxX = Math.max(60, boundX - a.w * 0.5);
-      const maxY = Math.max(50, boundY - a.h * 0.5);
-      if (a.x < -maxX) a.x = -maxX;
-      else if (a.x > maxX) a.x = maxX;
-      if (a.y < -maxY) a.y = -maxY;
-      else if (a.y > maxY) a.y = maxY;
-    }
-
-    if (!anyOverlap) break;
-  }
-}
-
-function rebuildSimulation(movie) {
-  const width = canvas.clientWidth || 1100;
-  const height = canvas.clientHeight || 760;
-
-  let candidates = [];
-  if (genreBrowseMode && selectedGenre !== "ALL") {
-    candidates = movies
-      .filter((m) => (!movie || m.id !== movie.id) && matchesGenre(m, selectedGenre))
-      .slice(0, 65)
-      .map((m) => ({
-        movie: m,
-        sim: movie ? normalizedSimilarity(movie, m) : 0.5,
-      }));
-  } else {
-    candidates = pickDiscoveryNeighbors(movie, 60);
-  }
-
-  const rawTargets = computeOpenCanvasTargets(candidates, width, height);
-  ctx.font = `500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-
-  const centerLabel = movie
-    ? movie.title.length > 36
-      ? `${movie.title.slice(0, 35)}…`
-      : movie.title
-    : "";
-  ctx.font = `700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-  const centerW = movie ? Math.max(80, ctx.measureText(centerLabel).width) : 0;
-  const centerH = movie ? 24 : 0;
-
-  ctx.font = `500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-
-  const settledTargets = rawTargets.map((t) => {
-    const label = t.movie.title.length > 28 ? `${t.movie.title.slice(0, 27)}…` : t.movie.title;
-    const w = Math.max(46, ctx.measureText(label).width);
-    const h = 17;
-    return {
-      movie: t.movie,
-      label,
-      simToCenter: t.simToCenter,
-      x: t.tx,
-      y: t.ty,
-      w,
-      h,
-    };
-  });
-
-  resolveOverlaps(settledTargets, width, height, centerW, centerH);
-
-  simNodes = settledTargets.map((item, idx) => {
-    const angle = (idx / Math.max(1, settledTargets.length)) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
-    const startRadius = 110 + Math.random() * 240;
-    return {
-      movie: item.movie,
-      label: item.label,
-      simToCenter: item.simToCenter,
-      targetX: item.x,
-      targetY: item.y,
-      x: Math.cos(angle) * startRadius * 1.4,
-      y: Math.sin(angle) * startRadius * 0.98,
-      w: item.w,
-      h: item.h,
-    };
-  });
-
-  startGlideLoop();
-}
-
-function selectMovie(movie, { pushTrail = true, resetDiscovery = false } = {}) {
-  if (!movie) return;
-
-  if (resetDiscovery) {
-    shownIds = new Set([movie.id]);
-  } else {
-    shownIds.add(movie.id);
-  }
-
-  centerMovie = movie;
-
-  if (pushTrail) {
-    const existingIdx = trail.indexOf(movie.id);
-    if (existingIdx !== -1) {
-      trail.splice(existingIdx, 1);
-    }
-    trail.push(movie.id);
-    if (trail.length > 30) {
-      trail = trail.slice(trail.length - 30);
-    }
-  } else if (!trail.includes(movie.id)) {
-    trail.push(movie.id);
-  }
-
-  rebuildSimulation(movie);
-  renderSidebar();
-}
-
-function resetMap() {
-  if (animFrameId) {
-    cancelAnimationFrame(animFrameId);
-    animFrameId = null;
-  }
-  centerMovie = null;
-  trail = [];
-  simNodes = [];
-  shownIds = new Set();
-  selectedGenre = "ALL";
-  genreBrowseMode = false;
-  genreSelect.value = "ALL";
-  searchInput.value = "";
-  searchResults.classList.add("hidden");
-  hitTargets = [];
-  renderSidebar();
-  drawMap();
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function renderSidebar() {
-  if (!centerMovie) {
-    detailsPanel.classList.add("hidden");
-    emptyCanvasHint.classList.remove("hidden");
-    trailListEl.innerHTML = "";
-    return;
-  }
-
-  emptyCanvasHint.classList.add("hidden");
-  detailsPanel.classList.remove("hidden");
-  movieTitleEl.textContent = centerMovie.title;
-
-  const yearPart = centerMovie.year || "N/A";
-  const genrePart = centerMovie.genre || (centerMovie.genres && centerMovie.genres[0]) || "Movie";
-  const runtimePart = centerMovie.runtime ? `${centerMovie.runtime} min` : "";
-  const ratingPart = centerMovie.rating ? `★ ${Number(centerMovie.rating).toFixed(1)}` : "";
-  movieMetaEl.textContent = [yearPart, genrePart, runtimePart, ratingPart]
-    .filter(Boolean)
-    .join(" · ");
-
-  movieVibeEl.innerHTML = `<strong>Vibe:</strong> ${escapeHtml(formatVibe(centerMovie))}`;
-  movieOverviewEl.textContent = centerMovie.overview || "No description available.";
-
-  const currentStatus = normalizeStatus(statuses[String(centerMovie.id)]);
-  statusButtons.forEach((btn) => {
-    const btnStatus = btn.dataset.status || "";
-    btn.classList.toggle("selected", btnStatus === currentStatus);
-  });
-
-  trailListEl.innerHTML = "";
-  trail.forEach((id, index) => {
-    const m = movieById.get(id);
-    if (!m) return;
-    const li = document.createElement("li");
-    li.textContent = `${index + 1}. ${m.title}`;
-    if (m.id === centerMovie.id) {
-      li.classList.add("current");
-    }
-    li.addEventListener("click", () => {
-      selectMovie(m, { pushTrail: false });
-    });
-    trailListEl.appendChild(li);
-  });
-  trailListEl.scrollTop = trailListEl.scrollHeight;
-}
-
-function resizeCanvas() {
-  const rect = canvas.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawMap();
-}
-
-function drawMap() {
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (!width || !height) return;
-
-  ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = "#fff7fe";
-  ctx.fillRect(0, 0, width, height);
-
-  if (!centerMovie && !simNodes.length) return;
-
-  const cx = width * 0.5;
-  const cy = height * 0.5;
-
-  hitTargets = [];
-  ctx.font = `500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-
-  for (const node of simNodes) {
-    const screenX = cx + node.x;
-    const screenY = cy + node.y;
-    const textW = Math.max(46, ctx.measureText(node.label).width);
-    const textH = 17;
-
-    ctx.fillStyle = getStatusColor(node.movie.id);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(node.label, screenX, screenY);
-
-    hitTargets.push({
-      movie: node.movie,
-      x: screenX - textW / 2,
-      y: screenY - textH / 2,
-      w: textW,
-      h: textH,
-      isCenter: false,
-    });
-  }
-
-  if (centerMovie) {
-    ctx.font = `700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-    const centerLabel =
-      centerMovie.title.length > 36
-        ? `${centerMovie.title.slice(0, 35)}…`
-        : centerMovie.title;
-    const centerW = Math.max(80, ctx.measureText(centerLabel).width);
-    const centerH = 24;
-
-    ctx.fillStyle = getStatusColor(centerMovie.id);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(centerLabel, cx, cy);
-
-    hitTargets.push({
-      movie: centerMovie,
-      x: cx - centerW / 2,
-      y: cy - centerH / 2,
-      w: centerW,
-      h: centerH,
-      isCenter: true,
-    });
-  }
-}
-
-genreSelect.addEventListener("change", () => {
-  selectedGenre = genreSelect.value;
-  genreBrowseMode = false;
-  if (centerMovie) rebuildSimulation(centerMovie);
-});
-
-searchInput.addEventListener("input", () => {
-  const q = searchInput.value.trim().toLowerCase();
-  if (!q) {
-    searchResults.classList.add("hidden");
-    searchResults.innerHTML = "";
-    return;
-  }
-
-  const matches = movies
-    .filter((m) => matchesGenre(m, selectedGenre) && m.title.toLowerCase().includes(q))
-    .slice(0, 8);
-
-  searchResults.innerHTML = "";
-  if (!matches.length) {
-    searchResults.classList.add("hidden");
-    return;
-  }
-
-  matches.forEach((m) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "search-result-item";
-    btn.innerHTML = `<span>${escapeHtml(m.title)}</span><span class="search-result-year">${escapeHtml(m.year || "")}</span>`;
-    btn.addEventListener("click", () => {
-      genreBrowseMode = false;
-      searchInput.value = m.title;
-      searchResults.classList.add("hidden");
-      selectMovie(m, { pushTrail: true, resetDiscovery: true });
-    });
-    searchResults.appendChild(btn);
-  });
-
-  searchResults.classList.remove("hidden");
-});
-
-document.addEventListener("click", (e) => {
-  if (!e.target.closest(".search-box")) {
-    searchResults.classList.add("hidden");
-  }
-});
-
-statusButtons.forEach((btn) => {
-  btn.addEventListener("click", async (event) => {
-    event.preventDefault();
-    if (!centerMovie) return;
-
-    const idKey = String(centerMovie.id);
-    const nextStatus = btn.dataset.status || "";
-
-    if (nextStatus) {
-      statuses[idKey] = nextStatus;
-    } else {
-      delete statuses[idKey];
-    }
-
-    renderSidebar();
-    drawMap();
-
-    try {
-      const res = await fetch("/api/status", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: centerMovie.id,
-          status: nextStatus || null,
-        }),
-      });
-      if (res.ok) {
-        const saved = await res.json();
-        if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-          statuses = saved;
-          renderSidebar();
-          drawMap();
-        }
-      }
-    } catch (err) {
-      console.error("Failed to save watch status:", err);
-    }
-  });
-});
-
-resetBtn.addEventListener("click", resetMap);
-
-canvas.addEventListener("click", (e) => {
-  const rect = canvas.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
-
-  const pad = 6;
-  const hit = hitTargets.find(
-    (t) =>
-      x >= t.x - pad &&
-      x <= t.x + t.w + pad &&
-      y >= t.y - pad &&
-      y <= t.y + t.h + pad
-  );
-
-  if (hit && !hit.isCenter) {
-    genreBrowseMode = false;
-    selectMovie(hit.movie, { pushTrail: true });
-  }
-});
-
-window.addEventListener("resize", resizeCanvas);
-
-async function init() {
-  const [moviesRes, statusRes] = await Promise.all([
-    fetch("/api/movies"),
-    fetch("/api/status"),
-  ]);
-
-  movies = await moviesRes.json();
-  statuses = await statusRes.json();
-  movieById = new Map(movies.map((m) => [m.id, m]));
-
-  populateGenres(movies);
-  resizeCanvas();
-  resetMap();
-}
-
-init();
-
-var lastBaseId = null;
-var backLinks = new Map();
-var lastSpots = new Map();
-
-function pickDiscoveryNeighbors(base, count = 45) {
+function pickDiscoveryNeighbors(base, count) {
   if (!base) return [];
-  if (lastBaseId !== null && lastBaseId !== base.id) {
-    if (!backLinks.has(base.id)) backLinks.set(base.id, new Set());
-    backLinks.get(base.id).add(lastBaseId);
-  }
-  lastBaseId = base.id;
 
   const others = movies.filter((m) => m.id !== base.id);
   const inGenre = others.filter((m) => matchesGenre(m, selectedGenre));
   const ranked = (inGenre.length >= count ? inGenre : others)
-    .map((m) => ({ movie: m, sim: normalizedSimilarity(base, m) }))
+    .map((movie) => ({ movie, sim: normalizedSimilarity(base, movie) }))
     .sort((a, b) => b.sim - a.sim || (b.movie.rating || 0) - (a.movie.rating || 0));
 
   const picked = new Map();
+
   for (const id of backLinks.get(base.id) || []) {
-    const m = movieById.get(id);
-    if (m) picked.set(id, { movie: m, sim: normalizedSimilarity(base, m) });
+    const movie = movieById.get(id);
+    if (movie) picked.set(id, { movie, sim: normalizedSimilarity(base, movie) });
   }
 
   if (selectedGenre === "ALL") {
-    const covered = new Set(getTopTwoGenres(base));
+    const covered = new Set(genresOf(base).slice(0, 2));
     for (const item of ranked) {
-      const genre = getTopTwoGenres(item.movie)[0];
+      const genre = primaryGenreOf(item.movie);
       if (genre && !covered.has(genre)) {
         covered.add(genre);
         picked.set(item.movie.id, item);
@@ -738,76 +262,450 @@ function pickDiscoveryNeighbors(base, count = 45) {
   return [...picked.values()];
 }
 
-function startGlideLoop() {
-  if (animFrameId) cancelAnimationFrame(animFrameId);
-  for (const n of simNodes) {
-    const old = lastSpots.get(n.movie.id);
-    n.x = old ? old.x : n.targetX * 0.6;
-    n.y = old ? old.y : n.targetY * 0.6;
-  }
-  lastSpots = new Map(simNodes.map((n) => [n.movie.id, { x: n.targetX, y: n.targetY }]));
-  if (centerMovie) lastSpots.set(centerMovie.id, { x: 0, y: 0 });
-
-  let last = performance.now();
-  function tick(now) {
-    const blend = 1 - Math.exp(-6 * Math.min(0.032, Math.max(0.004, (now - last) / 1000)));
-    last = now;
-    let moving = false;
-    for (const n of simNodes) {
-      const dx = n.targetX - n.x;
-      const dy = n.targetY - n.y;
-      if (Math.hypot(dx, dy) > 0.5) {
-        n.x += dx * blend;
-        n.y += dy * blend;
-        moving = true;
-      } else {
-        n.x = n.targetX;
-        n.y = n.targetY;
-      }
-    }
-    drawMap();
-    animFrameId = moving ? requestAnimationFrame(tick) : null;
-  }
-  animFrameId = requestAnimationFrame(tick);
-}
-
-document.getElementById("mapCanvas").addEventListener("mousemove", (e) => {
-  const over = hitTargets.some((t) => !t.isCenter &&
-    e.offsetX >= t.x && e.offsetX <= t.x + t.w && e.offsetY >= t.y && e.offsetY <= t.y + t.h);
-  e.target.style.cursor = over ? "pointer" : "default";
-});
-
-const rememberFor = (fn) => {
-  const cache = new Map();
-  return (movie) => {
-    if (!cache.has(movie)) cache.set(movie, fn(movie));
-    return cache.get(movie);
-  };
-};
-getMoodProfile = rememberFor(getMoodProfile);
-extractKeywords = rememberFor(extractKeywords);
-
 function seeded(n) {
   const x = Math.sin(n * 12.9898) * 43758.5453;
   return x - Math.floor(x);
 }
 
 function computeOpenCanvasTargets(items, width, height) {
-  const sims = items.map((i) => i.sim);
-  const max = Math.max(...sims);
-  const span = Math.max(0.01, max - Math.min(...sims));
+  const sims = items.map((item) => item.sim);
+  const maxSim = Math.max(...sims);
+  const span = Math.max(0.01, maxSim - Math.min(...sims));
   const centerId = centerMovie ? Number(centerMovie.id) : 0;
 
   return items.map((item) => {
-    const key = Number(item.movie.id) + centerId * 31;
-    const angle = seeded(key) * Math.PI * 2;
-    const distance = (max - item.sim) / span;
-    const r = Math.min(1, Math.max(0.15, 0.18 + 0.78 * distance + (seeded(key + 1) - 0.5) * 0.2));
+    const seed = Number(item.movie.id) + centerId * 31;
+    const angle = seeded(seed) * Math.PI * 2;
+    const distance = (maxSim - item.sim) / span;
+    const radius = Math.min(1, Math.max(0.15, 0.18 + 0.78 * distance + (seeded(seed + 1) - 0.5) * 0.2));
     return {
       movie: item.movie,
       simToCenter: item.sim,
-      tx: Math.cos(angle) * r * width * 0.47,
-      ty: Math.sin(angle) * r * height * 0.46,
+      x: Math.cos(angle) * radius * width * 0.47,
+      y: Math.sin(angle) * radius * height * 0.46,
     };
   });
 }
+
+function resolveOverlaps(nodes, width, height, center) {
+  const padX = 16;
+  const padY = 10;
+  const boundX = Math.max(140, width * 0.5 - 14);
+  const boundY = Math.max(110, height * 0.5 - 14);
+
+  for (let pass = 0; pass < 300; pass++) {
+    let anyOverlap = false;
+
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+
+      const overlapCenterX = (a.w + center.w) * 0.5 + 30 - Math.abs(a.x);
+      const overlapCenterY = (a.h + center.h) * 0.5 + 18 - Math.abs(a.y);
+      if (overlapCenterX > 0 && overlapCenterY > 0) {
+        anyOverlap = true;
+        if (overlapCenterX < overlapCenterY) a.x += (a.x >= 0 ? 1 : -1) * (overlapCenterX + 1.2);
+        else a.y += (a.y >= 0 ? 1 : -1) * (overlapCenterY + 1.2);
+      }
+
+      for (let j = i + 1; j < nodes.length; j++) {
+        const b = nodes[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const overlapX = (a.w + b.w) * 0.5 + padX - Math.abs(dx);
+        const overlapY = (a.h + b.h) * 0.5 + padY - Math.abs(dy);
+
+        if (overlapX > 0 && overlapY > 0) {
+          anyOverlap = true;
+          if (overlapX < overlapY) {
+            const shift = overlapX * 0.54 + 0.8;
+            const dir = dx >= 0 ? 1 : -1;
+            a.x -= dir * shift;
+            b.x += dir * shift;
+          } else {
+            const shift = overlapY * 0.54 + 0.8;
+            const dir = dy >= 0 ? 1 : -1;
+            a.y -= dir * shift;
+            b.y += dir * shift;
+          }
+        }
+      }
+
+      const maxX = Math.max(60, boundX - a.w * 0.5);
+      const maxY = Math.max(50, boundY - a.h * 0.5);
+      a.x = Math.max(-maxX, Math.min(maxX, a.x));
+      a.y = Math.max(-maxY, Math.min(maxY, a.y));
+    }
+
+    if (!anyOverlap) break;
+  }
+}
+
+const truncate = (text, maxChars) => (text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text);
+const centerLabelOf = (movie) => truncate(movie.title, CENTER_MAX_CHARS);
+
+function rebuildSimulation(movie) {
+  const width = canvas.clientWidth || 1100;
+  const height = canvas.clientHeight || 760;
+
+  const neighbors = pickDiscoveryNeighbors(movie, NEIGHBOR_COUNT);
+  const targets = computeOpenCanvasTargets(neighbors, width, height);
+
+  ctx.font = CENTER_FONT;
+  const center = {
+    w: Math.max(CENTER_MIN_WIDTH, ctx.measureText(centerLabelOf(movie)).width),
+    h: CENTER_HEIGHT,
+  };
+
+  ctx.font = LABEL_FONT;
+  const layout = targets.map((t) => {
+    const label = truncate(t.movie.title, LABEL_MAX_CHARS);
+    return {
+      movie: t.movie,
+      label,
+      simToCenter: t.simToCenter,
+      x: t.x,
+      y: t.y,
+      w: Math.max(LABEL_MIN_WIDTH, ctx.measureText(label).width),
+      h: LABEL_HEIGHT,
+    };
+  });
+
+  resolveOverlaps(layout, width, height, center);
+
+  simNodes = layout.map((item) => {
+    const old = lastSpots.get(item.movie.id);
+    return {
+      movie: item.movie,
+      label: item.label,
+      simToCenter: item.simToCenter,
+      w: item.w,
+      h: item.h,
+      targetX: item.x,
+      targetY: item.y,
+      x: old ? old.x : item.x * 0.6,
+      y: old ? old.y : item.y * 0.6,
+    };
+  });
+  lastSpots = new Map(simNodes.map((n) => [n.movie.id, { x: n.targetX, y: n.targetY }]));
+  lastSpots.set(movie.id, { x: 0, y: 0 });
+
+  startGlideLoop();
+}
+
+function startGlideLoop() {
+  if (animFrameId) cancelAnimationFrame(animFrameId);
+
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.032, Math.max(0.004, (now - last) / 1000));
+    const blend = 1 - Math.exp(-6 * dt);
+    last = now;
+
+    let moving = false;
+    for (const node of simNodes) {
+      const dx = node.targetX - node.x;
+      const dy = node.targetY - node.y;
+      if (Math.hypot(dx, dy) > 0.5) {
+        node.x += dx * blend;
+        node.y += dy * blend;
+        moving = true;
+      } else {
+        node.x = node.targetX;
+        node.y = node.targetY;
+      }
+    }
+
+    drawMap();
+    animFrameId = moving ? requestAnimationFrame(tick) : null;
+  }
+  animFrameId = requestAnimationFrame(tick);
+}
+
+function stopGlideLoop() {
+  if (animFrameId) cancelAnimationFrame(animFrameId);
+  animFrameId = null;
+}
+
+function getStatusColor(movieId) {
+  const status = statuses[String(movieId)];
+  if (status === "seen") return COLORS.seen;
+  if (status === "want_to_see") return COLORS.want;
+  return COLORS.unseen;
+}
+
+function drawLabel(text, x, y, font, color, minWidth, height, movie, isCenter) {
+  ctx.font = font;
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+  const w = Math.max(minWidth, ctx.measureText(text).width);
+  hitTargets.push({ movie, x: x - w / 2, y: y - height / 2, w, h: height, isCenter });
+}
+
+function drawMap() {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = COLORS.canvas;
+  ctx.fillRect(0, 0, width, height);
+
+  hitTargets = [];
+  if (!centerMovie && !simNodes.length) return;
+
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  for (const node of simNodes) {
+    drawLabel(node.label, cx + node.x, cy + node.y, LABEL_FONT,
+      getStatusColor(node.movie.id), LABEL_MIN_WIDTH, LABEL_HEIGHT, node.movie, false);
+  }
+
+  if (centerMovie) {
+    drawLabel(centerLabelOf(centerMovie), cx, cy, CENTER_FONT,
+      getStatusColor(centerMovie.id), CENTER_MIN_WIDTH, CENTER_HEIGHT, centerMovie, true);
+  }
+}
+
+function resizeCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawMap();
+}
+
+function findTitleAt(x, y, pad) {
+  return hitTargets.find((t) =>
+    x >= t.x - pad && x <= t.x + t.w + pad &&
+    y >= t.y - pad && y <= t.y + t.h + pad
+  );
+}
+
+function formatVibe(movie) {
+  const runtime = Number(movie.runtime) || 0;
+  const pace = runtime >= 150 ? "Epic & Immersive" : runtime >= 115 ? "Atmospheric & Driven" : "Tight & Punchy";
+  const lead = genresOf(movie).slice(0, 2).join(" & ");
+  return lead ? `${lead} · ${pace}` : pace;
+}
+
+function populateGenres(list) {
+  const genres = new Set();
+  for (const movie of list) genresOf(movie).forEach((g) => genres.add(g));
+
+  genreSelect.innerHTML = `<option value="ALL">All genres</option>`;
+  for (const genre of [...genres].sort()) {
+    const option = document.createElement("option");
+    option.value = genre;
+    option.textContent = genre;
+    genreSelect.appendChild(option);
+  }
+}
+
+function renderDetails() {
+  movieTitleEl.textContent = centerMovie.title;
+
+  const meta = [
+    centerMovie.year || "N/A",
+    centerMovie.genre || "Movie",
+    centerMovie.runtime ? `${centerMovie.runtime} min` : "",
+    centerMovie.rating ? `★ ${Number(centerMovie.rating).toFixed(1)}` : "",
+  ];
+  movieMetaEl.textContent = meta.filter(Boolean).join(" · ");
+
+  const label = document.createElement("strong");
+  label.textContent = "Vibe:";
+  movieVibeEl.replaceChildren(label, ` ${formatVibe(centerMovie)}`);
+
+  movieOverviewEl.textContent = centerMovie.overview || "No description available.";
+
+  const currentStatus = statuses[String(centerMovie.id)] || "";
+  statusButtons.forEach((btn) => {
+    btn.classList.toggle("selected", (btn.dataset.status || "") === currentStatus);
+  });
+}
+
+function renderTrail() {
+  trailListEl.innerHTML = "";
+  trail.forEach((id, index) => {
+    const movie = movieById.get(id);
+    if (!movie) return;
+
+    const item = document.createElement("li");
+    item.textContent = `${index + 1}. ${movie.title}`;
+    item.classList.toggle("current", movie.id === centerMovie.id);
+    item.addEventListener("click", () => selectMovie(movie, { pushTrail: false }));
+    trailListEl.appendChild(item);
+  });
+  trailListEl.scrollTop = trailListEl.scrollHeight;
+}
+
+function renderSidebar() {
+  if (!centerMovie) {
+    detailsPanel.classList.add("hidden");
+    emptyCanvasHint.classList.remove("hidden");
+    trailListEl.innerHTML = "";
+    return;
+  }
+
+  emptyCanvasHint.classList.add("hidden");
+  detailsPanel.classList.remove("hidden");
+  renderDetails();
+  renderTrail();
+}
+
+function selectMovie(movie, { pushTrail = true, newSearch = false } = {}) {
+  if (!movie) return;
+
+  if (newSearch) previousCenterId = null;
+  if (previousCenterId !== null && previousCenterId !== movie.id) {
+    if (!backLinks.has(movie.id)) backLinks.set(movie.id, new Set());
+    backLinks.get(movie.id).add(previousCenterId);
+  }
+  previousCenterId = movie.id;
+  centerMovie = movie;
+
+  if (pushTrail) {
+    trail = trail.filter((id) => id !== movie.id);
+    trail.push(movie.id);
+    trail = trail.slice(-TRAIL_LIMIT);
+  } else if (!trail.includes(movie.id)) {
+    trail.push(movie.id);
+  }
+
+  rebuildSimulation(movie);
+  renderSidebar();
+}
+
+function resetMap() {
+  stopGlideLoop();
+  centerMovie = null;
+  trail = [];
+  simNodes = [];
+  previousCenterId = null;
+  backLinks.clear();
+  lastSpots = new Map();
+  selectedGenre = "ALL";
+  genreSelect.value = "ALL";
+  searchInput.value = "";
+  searchResults.classList.add("hidden");
+  renderSidebar();
+  drawMap();
+}
+
+async function setStatus(nextStatus) {
+  if (!centerMovie) return;
+  const id = String(centerMovie.id);
+
+  if (nextStatus) statuses[id] = nextStatus;
+  else delete statuses[id];
+  renderSidebar();
+  drawMap();
+
+  try {
+    const res = await fetch("/api/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: centerMovie.id, status: nextStatus || null }),
+    });
+    if (res.ok) {
+      statuses = await res.json();
+      renderSidebar();
+      drawMap();
+    }
+  } catch (err) {
+    console.error("Failed to save watch status:", err);
+  }
+}
+
+function showSearchResults() {
+  const query = searchInput.value.trim().toLowerCase();
+  searchResults.innerHTML = "";
+
+  const matches = query
+    ? movies.filter((m) => matchesGenre(m, selectedGenre) && m.title.toLowerCase().includes(query)).slice(0, SEARCH_LIMIT)
+    : [];
+  if (!matches.length) {
+    searchResults.classList.add("hidden");
+    return;
+  }
+
+  for (const movie of matches) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "search-result-item";
+
+    const title = document.createElement("span");
+    title.textContent = movie.title;
+    const year = document.createElement("span");
+    year.className = "search-result-year";
+    year.textContent = movie.year || "";
+    button.append(title, year);
+
+    button.addEventListener("click", () => {
+      searchInput.value = movie.title;
+      searchResults.classList.add("hidden");
+      selectMovie(movie, { newSearch: true });
+    });
+    searchResults.appendChild(button);
+  }
+  searchResults.classList.remove("hidden");
+}
+
+searchInput.addEventListener("input", showSearchResults);
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".search-box")) searchResults.classList.add("hidden");
+});
+
+genreSelect.addEventListener("change", () => {
+  selectedGenre = genreSelect.value;
+  if (centerMovie) rebuildSimulation(centerMovie);
+});
+
+statusButtons.forEach((btn) => {
+  btn.addEventListener("click", (event) => {
+    event.preventDefault();
+    setStatus(btn.dataset.status || "");
+  });
+});
+
+resetBtn.addEventListener("click", resetMap);
+
+canvas.addEventListener("click", (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const hit = findTitleAt(e.clientX - rect.left, e.clientY - rect.top, 6);
+  if (hit && !hit.isCenter) selectMovie(hit.movie);
+});
+
+canvas.addEventListener("mousemove", (e) => {
+  const hit = findTitleAt(e.offsetX, e.offsetY, 0);
+  canvas.style.cursor = hit && !hit.isCenter ? "pointer" : "default";
+});
+
+window.addEventListener("resize", resizeCanvas);
+
+async function init() {
+  try {
+    const [moviesRes, statusRes] = await Promise.all([fetch("/api/movies"), fetch("/api/status")]);
+    if (!moviesRes.ok) throw new Error(`Movies request failed (${moviesRes.status})`);
+
+    movies = await moviesRes.json();
+    statuses = statusRes.ok ? await statusRes.json() : {};
+  } catch (err) {
+    console.error(err);
+    emptyCanvasHint.textContent = "Could not load the movies. Is the server running?";
+    emptyCanvasHint.classList.remove("hidden");
+    return;
+  }
+
+  movieById = new Map(movies.map((m) => [m.id, m]));
+  populateGenres(movies);
+  resizeCanvas();
+  resetMap();
+}
+
+init();

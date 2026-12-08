@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Film Map</title>
+  <title>Movie Map</title>
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -14,6 +15,7 @@
           id="searchInput"
           type="search"
           placeholder="Search a movie title..."
+          aria-label="Search a movie title"
           autocomplete="off"
         />
         <div id="searchResults" class="search-results hidden"></div>
@@ -27,9 +29,8 @@
       </div>
 
       <p class="helper-text">
-        Search a movie title to explore similar movies around it. Titles closer to the center are more similar.
-         Click any movie title on the map to focus
-        on it.
+        Search a movie title to explore similar movies around it. Titles closer to the center are
+        more similar. Click any movie title on the map to focus on it.
       </p>
 
       <div class="legend">
@@ -47,9 +48,9 @@
         <p id="movieOverview" class="movie-overview"></p>
 
         <div class="actions-row">
-          <button id="seenBtn" type="button" data-status="seen">Seen</button>
-          <button id="wantBtn" type="button" data-status="want_to_see">Want to See</button>
-          <button id="unseenBtn" type="button" data-status="">Unseen</button>
+          <button type="button" data-status="seen">Seen</button>
+          <button type="button" data-status="want_to_see">Want to See</button>
+          <button type="button" data-status="">Unseen</button>
         </div>
       </section>
 
@@ -64,12 +65,6 @@
       <canvas id="mapCanvas"></canvas>
       <div id="emptyCanvasHint" class="empty-canvas-hint">
         Search a movie on the left to start your map.
-      </div>
-
-      <div class="zoom-controls" aria-label="Zoom controls">
-        <button id="zoomInBtn" type="button" title="Zoom in">+</button>
-        <button id="zoomResetBtn" type="button" title="Reset zoom">1x</button>
-        <button id="zoomOutBtn" type="button" title="Zoom out">&minus;</button>
       </div>
     </main>
   </div>

@@ -1,5 +1,6 @@
-from pathlib import Path
 import json
+from pathlib import Path
+
 import pandas as pd
 from flask import Flask, jsonify, request, send_from_directory
 
@@ -10,6 +11,8 @@ SITE_DIR = BASE_DIR / "site"
 CSV_PATH = DATA_DIR / "tmdb_top_movies.csv"
 STATUS_PATH = DATA_DIR / "watch_status.json"
 
+VALID_STATUSES = {"seen", "want_to_see"}
+
 app = Flask(__name__, static_folder=str(SITE_DIR), static_url_path="")
 
 
@@ -18,57 +21,47 @@ def load_movies():
         raise FileNotFoundError(f"Dataset not found at {CSV_PATH}")
 
     df = pd.read_csv(CSV_PATH, sep=";")
-    df = df.dropna(subset=["name", "runtime_minutes", "genres"]).copy()
     df["runtime_minutes"] = pd.to_numeric(df["runtime_minutes"], errors="coerce")
-    df = df[df["runtime_minutes"] > 0].reset_index(drop=True)
-
-    min_rt = float(df["runtime_minutes"].min())
-    max_rt = float(df["runtime_minutes"].max())
-    rt_span = max(1.0, max_rt - min_rt)
-
-    df["genre_list"] = df["genres"].apply(
-        lambda g: [part.strip() for part in str(g).split(",") if part.strip()]
-    )
-    df["primary_genre"] = df["genre_list"].apply(lambda lst: lst[0] if lst else "Unknown")
-
-    genres_sorted = sorted(df["primary_genre"].unique())
-    genre_to_idx = {g: i for i, g in enumerate(genres_sorted)}
-    genre_span = max(1, len(genres_sorted) - 1)
+    df = df.dropna(subset=["name", "genres", "runtime_minutes"])
+    df = df[df["runtime_minutes"] > 0]
 
     movies = []
-    for idx, row in df.iterrows():
-        rt_val = int(row["runtime_minutes"])
-        primary_g = str(row["primary_genre"])
-        release = str(row["release_date"]) if pd.notna(row["release_date"]) else ""
-        rating_val = round(float(row["vote_average"]), 2) if pd.notna(row["vote_average"]) else 0.0
-        overview_val = str(row["description"]) if pd.notna(row["description"]) else ""
+    for row in df.itertuples(index=False):
+        genres = [g.strip() for g in str(row.genres).split(",") if g.strip()]
+        if not genres:
+            continue
 
+        release_date = str(row.release_date) if pd.notna(row.release_date) else ""
         movies.append({
-            "id": int(idx),
-            "title": str(row["name"]),
-            "year": release[:4],
-            "runtime": rt_val,
-            "genre": primary_g,
-            "genres": row["genre_list"],
-            "rating": rating_val,
-            "votes": int(row["vote_count"]) if pd.notna(row["vote_count"]) else 0,
-            "overview": overview_val,
-            "runtime_norm": round(((rt_val - min_rt) / rt_span) * 2.0 - 1.0, 4),
-            "genre_norm": round((genre_to_idx[primary_g] / genre_span) * 2.0 - 1.0, 4),
+            "id": int(row.tmdb_id),
+            "title": str(row.name),
+            "year": release_date[:4],
+            "runtime": int(row.runtime_minutes),
+            "genre": genres[0],
+            "genres": genres,
+            "rating": round(float(row.vote_average), 2) if pd.notna(row.vote_average) else 0.0,
+            "votes": int(row.vote_count) if pd.notna(row.vote_count) else 0,
+            "overview": str(row.description) if pd.notna(row.description) else "",
         })
-
     return movies
 
 
 def load_statuses():
-    if STATUS_PATH.exists():
-        return json.loads(STATUS_PATH.read_text(encoding="utf-8"))
-    return {}
+    if not STATUS_PATH.exists():
+        return {}
+    try:
+        data = json.loads(STATUS_PATH.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def save_statuses(statuses):
     STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
     STATUS_PATH.write_text(json.dumps(statuses, indent=2), encoding="utf-8")
+
+
+MOVIES = load_movies()
 
 
 @app.route("/")
@@ -78,23 +71,31 @@ def index():
 
 @app.route("/api/movies")
 def api_movies():
-    try:
-        return jsonify(load_movies())
-    except FileNotFoundError as exc:
-        return jsonify({"error": str(exc)}), 404
+    return jsonify(MOVIES)
 
 
 @app.route("/api/status", methods=["GET", "POST"])
 def api_status():
     statuses = load_statuses()
+
     if request.method == "POST":
-        payload = request.get_json(force=True)
-        if "id" not in payload or "status" not in payload:
-            return jsonify({"error": "Missing 'id' or 'status'"}), 400
-        statuses[str(payload["id"])] = payload["status"]
+        payload = request.get_json(silent=True) or {}
+        if "id" not in payload:
+            return jsonify({"error": "Missing 'id'"}), 400
+
+        status = payload.get("status")
+        key = str(payload["id"])
+        if not status:
+            statuses.pop(key, None)
+        elif status in VALID_STATUSES:
+            statuses[key] = status
+        else:
+            return jsonify({"error": f"Unknown status '{status}'"}), 400
         save_statuses(statuses)
+
     return jsonify(statuses)
 
 
 if __name__ == "__main__":
+    print(f"Loaded {len(MOVIES)} movies. Open http://127.0.0.1:5000")
     app.run(debug=True, port=5000)

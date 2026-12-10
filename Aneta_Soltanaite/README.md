@@ -16,8 +16,6 @@ I tested this in three parts, all in `notebooks/analysis.ipynb`:
 
 ## How to run
 
-## How to run
-
 You need Python 3.9 or newer (I used 3.12). Open a terminal in this project's folder (`Aneta_Soltanaite`) and run:
 
 ```
@@ -65,13 +63,16 @@ The other 7 columns (`imdb_id`, `production_countries`, `country_codes`, `popula
 ## Results
 
 - **Pairs test:** the map showed the expected movie for **33 of 64 pairs (52%)**. A random choice of 60 movies would find a given movie in about 0.6% of cases. Easy pairs were found most often (14 of 20) and hard pairs least often (7 of 19).
+
 ![Pairs test](results/success_rate_by_level.png)
 
 - **Signal test:** genres find the most pairs on their own (22 of 64). The number of votes matters most in the full map: without it the result drops from 33 to 21. Taking genres out did not make it worse (39). Release year and runtime add little.
+
 ![Signal test 1](results/signal_test_alone.png)
 ![Signal test 2](results/signal_test_without.png)
 
 - **Doorway test:** over 300 random movies, a map shows 3.8 different genres without doorways and 18.9 with them (out of 19), and the average similarity only falls from 0.75 to 0.72.
+
 ![Doorway test 1](results/doorway_test_genres.png)
 ![Doorway test 2](results/doorway_test_similarity.png)
 

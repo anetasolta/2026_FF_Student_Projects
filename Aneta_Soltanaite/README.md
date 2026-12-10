@@ -2,7 +2,7 @@
 
 A map of movies. Click a movie and 60 others appear around it, the closer the more similar. It is built with Flask and a canvas in the browser, on a dataset of 9,990 well-rated movies from TMDB.
 
-Movie-Map (movie-map.com, part of Gnod) builds its map from what its users say they like. I wanted to test whether a map built only from data about the movies themselves (genres, description, release year, runtime and number of votes) can still put similar movies close together.
+[Movie-Map](https://www.movie-map.com) (part of Gnod) builds its map from what its users say they like. I wanted to test whether a map built only from data about the movies themselves (genres, description, release year, runtime and number of votes) can still put similar movies close together.
 
 ## Question
 

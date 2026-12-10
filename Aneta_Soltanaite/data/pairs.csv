@@ -1,0 +1,66 @@
+pair_id,level,used_while_tuning,movie_id,movie,partner_ids,partners
+1,medium,False,666277,Past Lives,76,Before Sunrise
+2,hard,False,1329016,Tony,212778,Chef
+3,hard,False,660120,The Worst Person in the World,666277,Past Lives
+4,hard,False,496243,Parasite,290098|930564,The Handmaiden|Saltburn
+5,easy,False,687163,Project Hail Mary,286217|157336,The Martian|Interstellar
+6,medium,False,419430,Get Out,762504,Nope
+7,medium,False,84892,The Perks of Being a Wallflower,376660,The Edge of Seventeen
+8,medium,False,120467,The Grand Budapest Hotel,83666,Moonrise Kingdom
+9,medium,False,266856,The Theory of Everything,453,A Beautiful Mind
+10,hard,False,533444,Waves,376867|334541,Moonlight|Manchester by the Sea
+11,easy,False,146233,Prisoners,807,Se7en
+12,easy,False,37799,The Social Network,1281331,The Social Reckoning
+13,easy,False,4951,10 Things I Hate About You,9603,Clueless
+14,hard,False,473,Pi,141|14337,Donnie Darko|Primer
+15,easy,False,670,Oldboy,4689,Sympathy for Mr. Vengeance
+16,medium,False,4995,Boogie Nights,334,Magnolia
+17,medium,False,489,Good Will Hunting,207,Dead Poets Society
+18,easy,False,11036,The Notebook,10229,A Walk to Remember
+19,hard,False,244267,I Origins,38,Eternal Sunshine of the Spotless Mind
+20,easy,False,701387,Bugonia,11297|933260,Save the Green Planet!|The Substance
+21,medium,False,331482,Little Women,4584|4348,Sense and Sensibility|Pride & Prejudice
+22,hard,False,1138194,Heretic,593643|176,The Menu|Saw
+23,medium,False,242582,Nightcrawler,103|1359,Taxi Driver|American Psycho
+24,medium,False,244786,Whiplash,44214|502033|242582,Black Swan|Sound of Metal|Nightcrawler
+25,hard,False,937287,Challengers,244786|44214|398818,Whiplash|Black Swan|Call Me by Your Name
+26,medium,False,391713,Lady Bird,376660|505600|331482,The Edge of Seventeen|Booksmart|Little Women
+27,easy,True,286217,The Martian,157336|687163,Interstellar|Project Hail Mary
+28,easy,False,155,The Dark Knight,272,Batman Begins
+29,easy,False,862,Toy Story,863,Toy Story 2
+30,easy,False,348,Alien,679,Aliens
+31,easy,False,238,The Godfather,240,The Godfather Part II
+32,easy,False,671,Harry Potter and the Philosopher's Stone,672,Harry Potter and the Chamber of Secrets
+33,easy,False,245891,John Wick,324552,John Wick: Chapter 2
+34,easy,False,12,Finding Nemo,127380,Finding Dory
+35,easy,False,324857,Spider-Man: Into the Spider-Verse,569094,Spider-Man: Across the Spider-Verse
+36,easy,False,680,Pulp Fiction,500,Reservoir Dogs
+37,easy,False,120,The Lord of the Rings: The Fellowship of the Ring,49051,The Hobbit: An Unexpected Journey
+38,easy,False,129,Spirited Away,4935,Howl's Moving Castle
+39,easy,False,419430,Get Out,458723,Us
+40,easy,False,1422,The Departed,10775,Infernal Affairs
+41,medium,False,210577,Gone Girl,1949,Zodiac
+42,medium,False,475557,Joker,103|262,Taxi Driver|The King of Comedy
+43,medium,False,493922,Hereditary,530385,Midsommar
+44,medium,False,447332,A Quiet Place,405774,Bird Box
+45,medium,False,278,The Shawshank Redemption,497,The Green Mile
+46,medium,False,550,Fight Club,641,Requiem for a Dream
+47,medium,False,264660,Ex Machina,152601,Her
+48,medium,False,335984,Blade Runner 2049,329865,Arrival
+49,medium,False,14160,Up,354912,Coco
+50,medium,False,10625,Mean Girls,8835,Legally Blonde
+51,medium,False,773,Little Miss Sunshine,9428,The Royal Tenenbaums
+52,medium,False,27205,Inception,1124|11324,The Prestige|Shutter Island
+53,medium,False,1417,Pan's Labyrinth,399055,The Shape of Water
+54,medium,False,329865,Arrival,686,Contact
+55,hard,False,153,Lost in Translation,80,Before Sunset
+56,hard,False,152601,Her,153,Lost in Translation
+57,hard,False,1018,Mulholland Drive,1359|44214,American Psycho|Black Swan
+58,hard,False,11423,Memories of Murder,1949,Zodiac
+59,hard,False,194,Amélie,59436,Midnight in Paris
+60,hard,False,38,Eternal Sunshine of the Spotless Mind,152601,Her
+61,hard,False,64690,Drive,242582,Nightcrawler
+62,hard,False,376867,Moonlight,398818,Call Me by Your Name
+63,hard,False,597,Titanic,11036,The Notebook
+64,hard,False,13,Forrest Gump,4922,The Curious Case of Benjamin Button
+65,hard,False,37165,The Truman Show,492,Being John Malkovich

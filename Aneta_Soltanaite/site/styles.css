@@ -68,6 +68,7 @@ body {
   pointer-events: none;
   font-size: 14px;
   color: #8a8a8a;
+  text-align: center;
 }
 
 .search-box {
